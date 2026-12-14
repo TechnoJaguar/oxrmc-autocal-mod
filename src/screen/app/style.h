@@ -33,6 +33,9 @@ inline QString appStyleSheet(const QString& icons) {
 		"QScrollArea { border: none; }"
 		"QFrame#card { background: #1c2129; border: 1px solid #333c49; border-radius: 10px; }"
 		"QFrame#sidebar { background: #171b22; border: none; border-right: 1px solid #333c49; }"
+		// Dialogs (message boxes, the update and game-list questions) are top-level windows: without a background
+		// of their own they stay white under the light text colour above and cannot be read.
+		"QDialog, QMessageBox, QProgressDialog { background: #1c2129; }"
 		"QLabel { background: transparent; }"
 		"QLabel#h1 { font-size: 24px; font-weight: 600; }"
 		"QLabel#h2 { font-size: 16px; font-weight: 600; }"
