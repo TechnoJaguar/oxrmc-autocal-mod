@@ -435,7 +435,7 @@ QWidget* MainWindow::buildSetup() {
 	derived_.push_back([this, leverNow, leverMeans, mainInfo] {
 		leverNow->setText(leverWords());
 		leverMeans->setText(leverImplication());
-		const std::filesystem::path ini = configFilePath();
+		const std::filesystem::path ini = calibrationConfigFile();
 		mainInfo->setText(mainIniLoaded_ ? QStringLiteral("VR settings file: %1").arg(QString::fromStdWString(ini.wstring()))
 		                                 : QStringLiteral("VR settings file not found yet (%1).").arg(QString::fromStdWString(ini.wstring())));
 	});

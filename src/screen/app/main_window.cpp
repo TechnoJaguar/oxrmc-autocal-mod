@@ -182,7 +182,7 @@ MainWindow::MainWindow(const WindowOptions& options, QWidget* parent)
 
 	// The main ini is only read (never created) here: it belongs to the VR driver.
 	std::error_code ec;
-	const std::filesystem::path mainIni = configFilePath();
+	const std::filesystem::path mainIni = calibrationConfigFile();
 	if (!mainIni.empty() && std::filesystem::exists(mainIni, ec)) mainIniLoaded_ = loadConfig(mainSettings_);
 
 	// ---- engine
@@ -593,7 +593,7 @@ QString MainWindow::leverImplication() const {
 
 void MainWindow::importVrCalibration() {
 	std::error_code ec;
-	const std::filesystem::path mainIni = configFilePath();
+	const std::filesystem::path mainIni = calibrationConfigFile();
 	QString result;
 	if (mainIni.empty() || !std::filesystem::exists(mainIni, ec) || !loadConfig(mainSettings_)) {
 		mainIniLoaded_ = false;

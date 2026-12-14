@@ -84,6 +84,7 @@ enum Command { // ids of buttons; choices use kChoice + index
 struct WizardOptions {
 	bool firstRun = false;      // started by the driver: leave at once if the wizard was completed before
 	bool force = false;
+	bool openXr = false;        // the OpenXR layer is the backend (this program is the OpenXR application hosting it): wording only
 	bool dashboard = false;     // persistent companion: starts on the home page, returns there instead of exiting
 	bool marker = false;        // dashboard home: start with the pivot marker switched on
 	bool autoMode = false;      // test mode: clicks through by itself

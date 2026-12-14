@@ -25,6 +25,8 @@
 //   --hidden           do not show the desktop window (with --auto / --screenshot)
 //   --gaze-test        desktop: treat the mouse position as the gaze point (tests the dwell click)
 //   --demo             no driver needed: runs against a built-in simulated rig
+//   --openxr           the backend is the OpenXR layer (OXRMC AutoCal), not the SteamVR driver: the wizard runs as an
+//                      OpenXR application of its own and shows its panel in the headset through OpenXR
 //   --ui-selftest      checks keyboard, mouse and gaze-dwell input against an off-screen page (ctest)
 #include <QApplication>
 #include <QCursor>
@@ -46,6 +48,9 @@
 #include "demo_link.h"
 #include "udp_listener.h"
 #include "vr_overlay.h"
+#ifdef OVRMC_WIZARD_OPENXR
+#include "xr_overlay.h"
+#endif
 #include "wizard_core.h"
 #include "wizard_widget.h"
 
@@ -102,7 +107,7 @@ void attachConsole() {
 
 struct Arguments {
 	WizardOptions options;
-	bool desktop = false, hidden = false, gazeTest = false, demo = false, uiSelfTest = false;
+	bool desktop = false, hidden = false, gazeTest = false, demo = false, uiSelfTest = false, openXr = false;
 	double exitAfter = 0;
 	bool showFilters = false;
 	QString report, screenshots;
@@ -136,6 +141,7 @@ Arguments parse(const QStringList& args) {
 		else if (arg == QLatin1String("--gaze-test")) a.gazeTest = true;
 		else if (arg == QLatin1String("--demo")) a.demo = true;
 		else if (arg == QLatin1String("--ui-selftest")) a.uiSelfTest = true;
+		else if (arg == QLatin1String("--openxr")) a.openXr = a.options.openXr = true;
 	}
 	if (a.options.targetDeg < 2.0 || a.options.targetDeg > 6.0) a.options.targetDeg = qBound(2.0, a.options.targetDeg, 6.0);
 	return a;
@@ -260,10 +266,10 @@ int uiSelfTest() {
 int main(int argc, char** argv) {
 	QApplication app(argc, argv);
 	QApplication::setApplicationName(QStringLiteral("OpenVR-MotionCompensation"));
-	QApplication::setApplicationDisplayName(QStringLiteral("OpenVR Motion Compensation Setup"));
 	QApplication::setQuitOnLastWindowClosed(false);
 	attachConsole();
 	const Arguments args = parse(QApplication::arguments());
+	QApplication::setApplicationDisplayName(args.openXr ? QStringLiteral("OXRMC AutoCal Setup") : QStringLiteral("OpenVR Motion Compensation Setup"));
 	if (args.uiSelfTest) return uiSelfTest();
 
 	// One wizard / companion at a time. A second launch leaves quietly; with --force it asks the running one
@@ -304,7 +310,7 @@ int main(int argc, char** argv) {
 		wchar_t dir[1024];
 		const DWORD n = GetEnvironmentVariableW(L"OVRMC_CONFIG_DIR", dir, 1024);
 		const QString folder = n > 0 && n < 1024 ? QString::fromWCharArray(dir)
-		                                         : QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(QStringLiteral("OpenVR-MotionCompensation"));
+		                                         : QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(args.openXr ? QStringLiteral("OXRMC-AutoCal") : QStringLiteral("OpenVR-MotionCompensation"));
 		const QString axesFile = QDir(folder).filePath(QStringLiteral("wizard_filter_axes.txt"));
 		env.loadFilterAxes = [axesFile] {
 			QFile file(axesFile);
@@ -334,16 +340,35 @@ int main(int argc, char** argv) {
 	// ---- VR surfaces
 	// In the headset a first run always leaves the companion behind (the driver passes both flags anyway).
 	if (options.firstRun && !options.autoMode && !args.desktop && !args.demo && VrOverlay::steamVrRunning()) options.dashboard = true;
-	VrOverlay overlay;
+	VrOverlay vrOverlay;
+#ifdef OVRMC_WIZARD_OPENXR
+	XrOverlay xrOverlay;
+	HeadsetSurface& overlay = args.openXr ? static_cast<HeadsetSurface&>(xrOverlay) : vrOverlay;
+#else
+	HeadsetSurface& overlay = vrOverlay;
+#endif
 	bool vr = false;
-	if (!args.desktop && !args.demo) {
+	if (args.openXr) {
+		// The OpenXR layer lives in OpenXR applications only; here that application is this wizard.
+		// The session thread keeps looking for the headset, so it may be switched on later.
+		options.dashboard = false;
+#ifdef OVRMC_WIZARD_OPENXR
+		if (!args.desktop && !args.demo) {
+			std::string error;
+			vr = xrOverlay.init(WizardWidget::kWidth, WizardWidget::kHeight, &error);
+			if (!error.empty()) std::printf("OpenXR: %s\n", error.c_str());
+		}
+#else
+		std::printf("this build has no OpenXR support; running on the desktop only\n");
+#endif
+	} else if (!args.desktop && !args.demo) {
 		QString iconPath;
 		if (options.dashboard) {
 			iconPath = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).filePath(QStringLiteral("ovrmc_dashboard_icon.png"));
 			if (!makeDashboardIcon().save(iconPath)) iconPath.clear();
 		}
 		std::string error;
-		vr = overlay.init(WizardWidget::kWidth, WizardWidget::kHeight, options.dashboard, iconPath, &error);
+		vr = vrOverlay.init(WizardWidget::kWidth, WizardWidget::kHeight, options.dashboard, iconPath, &error);
 		if (!error.empty()) std::printf("VR: %s\n", error.c_str());
 		if (!vr && options.dashboard) {
 			if (!options.firstRun) {
@@ -378,7 +403,8 @@ int main(int argc, char** argv) {
 		widget.setAttribute(Qt::WA_DontShowOnScreen, !onScreen); // still laid out and renderable for the overlays
 		widget.show();
 	};
-	showDesktop(!vr || core.wizardActive());
+	// With OpenXR the desktop window always stays: it is the mirror, and where keyboard and mouse work.
+	showDesktop(!vr || args.openXr || core.wizardActive());
 	if (vr) overlay.setFloatingVisible(core.wizardActive());
 
 	QElapsedTimer clock;
@@ -404,6 +430,17 @@ int main(int argc, char** argv) {
 			demo->advance(now);
 		}
 		if (showSetup && WaitForSingleObject(showSetup, 0) == WAIT_OBJECT_0) core.startSetup(); // a second launch with --force
+#ifdef OVRMC_WIZARD_OPENXR
+		if (args.openXr) { // why there is no headset session (yet), once per reason
+			static std::string lastXrError;
+			const std::string xrError = xrOverlay.lastError();
+			if (xrError != lastXrError) {
+				lastXrError = xrError;
+				std::printf("OpenXR: %s\n", xrError.empty() ? "session started" : xrError.c_str());
+				std::fflush(stdout);
+			}
+		}
+#endif
 		if (args.exitAfter > 0 && now > args.exitAfter) core.quit();
 		if (args.showFilters && core.page() == Page::Home && now > 0.8) core.click(kChoice + 4); // screenshot of the vibration filter page
 		core.tick(now);
@@ -415,7 +452,7 @@ int main(int argc, char** argv) {
 			pageSince = now;
 			shotTaken = lateShotTaken = false;
 			if (vr) {
-				showDesktop(core.wizardActive());
+				showDesktop(args.openXr || core.wizardActive());
 				const bool wasFloating = overlay.floatingVisible();
 				overlay.setFloatingVisible(core.wizardActive()); // places it in front of the user when it appears
 				if (wasFloating) overlay.place(false);            // a new step begins: bring it back if the user moved
@@ -452,7 +489,7 @@ int main(int argc, char** argv) {
 		const double dt = qMin(0.2, static_cast<double>(frameClock.nsecsElapsed()) * 1e-9);
 		frameClock.restart();
 		if (vr) {
-			const VrOverlay::Frame f = overlay.poll(&widget);
+			const HeadsetSurface::Frame f = overlay.poll(&widget);
 			if (f.quit) core.quit(); // SteamVR is closing: stop everything and leave
 			// Gaze dwell belongs to the floating panel; with our dashboard tab open the user has the laser.
 			const bool gaze = f.gazeValid && !overlay.dashboardVisible();

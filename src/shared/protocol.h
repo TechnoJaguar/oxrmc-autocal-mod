@@ -102,6 +102,7 @@ enum StatusFlags : uint32_t {
 	kStatusAutoActivatePending = 1u << 11,
 	kStatusWizardCompleted = 1u << 12,
 	kStatusMarkerDevice = 1u << 13,     // a marker device (motionPose virtual controller) is present and driven by us
+	kStatusOpenXr = 1u << 15,           // the server is the OpenXR API layer (inside the game), not the SteamVR driver
 	kStatusMarkerShown = 1u << 14,      // [startup] show_marker: the marker device is visible  // the setup wizard has been completed ([startup] wizard_completed)
 };
 

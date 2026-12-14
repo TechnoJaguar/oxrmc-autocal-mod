@@ -36,6 +36,11 @@ if(OVRMC_BUILD_TESTS)
 			COMMAND "${OVRMC_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
 			        -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install.ps1")
 		set_tests_properties(ovrmc_packaging_tests PROPERTIES TIMEOUT 300)
+		# The OpenXR layer's installer: temporary folders and a registry key of its own only.
+		add_test(NAME oxrmc_packaging_tests
+			COMMAND "${OVRMC_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+			        -File "${CMAKE_CURRENT_SOURCE_DIR}/openxr/tests/test_install_openxr.ps1")
+		set_tests_properties(oxrmc_packaging_tests PROPERTIES TIMEOUT 300)
 	endif()
 endif()
 
@@ -96,3 +101,35 @@ add_custom_target(ovrmc_dist
 	DEPENDS ${_dist_targets}
 	COMMENT "Assembling ${CMAKE_BINARY_DIR}/dist/${OVRMC_DIST_NAME} and the release zip"
 	VERBATIM)
+
+# ---- the OpenXR layer's distribution:  cmake --build build --config Release --target oxrmc_dist
+# assembles ${CMAKE_BINARY_DIR}/dist/OXRMC-AutoCal/ (see openxr/assemble_openxr_dist.cmake) and the zip.
+if(TARGET oxrmc_layer)
+	set(OXRMC_DIST_VERSION "${OVRMC_APP_VERSION}")
+	set(_ovrmc_dist_version_line "${OVRMC_DIST_VERSION}")
+	set(OVRMC_DIST_VERSION "${OXRMC_DIST_VERSION}")
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/openxr/VERSION.txt.in" "${CMAKE_CURRENT_BINARY_DIR}/openxr/VERSION.txt" @ONLY NEWLINE_STYLE CRLF)
+	set(OVRMC_DIST_VERSION "${_ovrmc_dist_version_line}")
+	set(_oxrmc_dist_config "${CMAKE_CURRENT_BINARY_DIR}/oxrmc_dist_config_$<CONFIG>.cmake")
+	file(GENERATE OUTPUT "${_oxrmc_dist_config}" CONTENT
+"set(DIST_SOURCE_DIR [==[${CMAKE_SOURCE_DIR}]==])
+set(DIST_PACKAGING_DIR [==[${CMAKE_CURRENT_SOURCE_DIR}]==])
+set(DIST_ROOT [==[${CMAKE_BINARY_DIR}/dist]==])
+set(DIST_NAME [==[OXRMC-AutoCal]==])
+set(DIST_VERSION [==[${OXRMC_DIST_VERSION}]==])
+set(DIST_VERSION_FILE [==[${CMAKE_CURRENT_BINARY_DIR}/openxr/VERSION.txt]==])
+set(DIST_LAYER_DIR [==[${CMAKE_BINARY_DIR}/oxrmc-autocal]==])
+set(DIST_LAYER_NAME [==[$<TARGET_FILE_BASE_NAME:oxrmc_layer>]==])
+set(DIST_WIZARD_DIR [==[${CMAKE_BINARY_DIR}/00vrmotioncompensation/wizard]==])
+set(DIST_SCREEN_DIR [==[${CMAKE_BINARY_DIR}/screen]==])
+set(DIST_PANEL_EXE [==[$<TARGET_FILE:ovrmc-panel>]==])
+set(DIST_CTL_EXE [==[$<TARGET_FILE:ovrmc-ctl>]==])
+set(DIST_WINDEPLOYQT [==[${OVRMC_WINDEPLOYQT}]==])
+set(DIST_CRT_LIBS [==[${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}]==])
+")
+	add_custom_target(oxrmc_dist
+		COMMAND ${CMAKE_COMMAND} "-DDIST_CONFIG=${_oxrmc_dist_config}" -P "${CMAKE_CURRENT_SOURCE_DIR}/openxr/assemble_openxr_dist.cmake"
+		DEPENDS oxrmc_layer ${_dist_targets}
+		COMMENT "Assembling ${CMAKE_BINARY_DIR}/dist/OXRMC-AutoCal and the release zip"
+		VERBATIM)
+endif()

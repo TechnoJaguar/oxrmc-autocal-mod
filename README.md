@@ -26,6 +26,15 @@ published at <https://github.com/TechnoJaguar/ovrmc-autocal-mod>.
 **Download:** [latest release](https://github.com/TechnoJaguar/ovrmc-autocal-mod/releases) — unpack
 the zip and run `install.bat` ([install guide](docs/install.md)).
 
+## OpenXR edition (OXRMC AutoCal)
+
+For headsets that do not run through SteamVR (Meta Link, Virtual Desktop's VDXR, PimaxXR, Varjo,
+Windows Mixed Reality) the same engine, automatic calibration, wizard and desktop app are available
+as an OpenXR API layer, built from `src/xrlayer` and packaged as `OXRMC-AutoCal-<version>.zip`.
+It reads rig telemetry only (no physical tracker yet) and draws nothing into a running game.
+**It has passed its automated tests against a simulated headset only and has not been run in a real
+headset.** See [docs/openxr.md](docs/openxr.md).
+
 ## Screenshots
 
 ### Setup wizard (in the headset and on the desktop)

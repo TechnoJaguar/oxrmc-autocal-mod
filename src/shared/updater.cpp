@@ -45,6 +45,8 @@ constexpr qint64 kCheckEverySecs = 6 * 3600;
 constexpr qint64 kMaxZipBytes = 512ll * 1024 * 1024;
 
 std::atomic<bool> g_busy{false};
+// Which package of a release is ours: "OVRMC-AutoCal" (SteamVR driver) or "OXRMC-AutoCal" (OpenXR layer).
+QString g_product = QStringLiteral("OVRMC-AutoCal");
 
 QSettings settings() { return QSettings(QStringLiteral("OVRMC"), QStringLiteral("AutoCal")); }
 
@@ -195,7 +197,7 @@ bool fetchNewest(Release& out, QString& error) {
 		for (const QJsonValue& a : r.value(QStringLiteral("assets")).toArray()) {
 			const QJsonObject asset = a.toObject();
 			const QString name = asset.value(QStringLiteral("name")).toString();
-			if (!name.startsWith(QStringLiteral("OVRMC-AutoCal"), Qt::CaseInsensitive) || !name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) continue;
+			if (!name.startsWith(g_product, Qt::CaseInsensitive) || !name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) continue;
 			rel.zipName = name;
 			rel.zipUrl = asset.value(QStringLiteral("browser_download_url")).toString();
 			rel.zipSize = static_cast<qint64>(asset.value(QStringLiteral("size")).toDouble());
@@ -203,6 +205,8 @@ bool fetchNewest(Release& out, QString& error) {
 			if (digest.startsWith(QStringLiteral("sha256:"))) rel.zipSha256 = digest.mid(7).toLower();
 			break;
 		}
+		// The OpenXR package is published with some releases only: one without it is not an update for it.
+		if (rel.zipUrl.isEmpty() && g_product != QStringLiteral("OVRMC-AutoCal")) continue;
 		out = rel;
 		found = true;
 	}
@@ -382,6 +386,10 @@ void offer(QWidget* window, const Release& rel) {
 }
 
 } // namespace
+
+void setProduct(const QString& packagePrefix) {
+	if (!packagePrefix.isEmpty()) g_product = packagePrefix;
+}
 
 QString currentVersion() { return QString::fromLatin1(OVRMC_APP_VERSION); }
 

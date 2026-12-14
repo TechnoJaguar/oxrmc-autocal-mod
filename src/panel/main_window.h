@@ -25,7 +25,9 @@ class QTimer;
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
-	explicit MainWindow(QWidget* parent = nullptr);
+	// openXr: start as the desktop app of the OpenXR layer (OXRMC AutoCal). Whatever it is started as, it
+	// follows the backend that is actually serving the control channel.
+	explicit MainWindow(bool openXr = false, QWidget* parent = nullptr);
 
 private slots:
 	void poll();
@@ -70,6 +72,8 @@ private:
 	IniReader ini_;
 	QString configDir_; // %LOCALAPPDATA%\OpenVR-MotionCompensation (or OVRMC_CONFIG_DIR, like the driver)
 	QString iniPath_;
+	bool openXr_ = false;        // the backend is the OpenXR layer, not the SteamVR driver
+	void setBackend(bool openXr); // settings folder, texts
 	QTimer* timer_ = nullptr;
 	QElapsedTimer clock_;
 	bool running_ = false;

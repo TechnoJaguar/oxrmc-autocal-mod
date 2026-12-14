@@ -50,7 +50,8 @@ bool connectLive(Client& client, Status& st) {
 	std::string error;
 	if (!client.connect(&error)) {
 		fprintf(stderr, "ovrmc-ctl: %s\n", error.c_str());
-		fputs("Start SteamVR with the OpenVR-MotionCompensation driver installed and enabled.\n", stderr);
+		fputs("Start SteamVR with the OpenVR-MotionCompensation driver installed and enabled,\n"
+		      "or a VR game (or the setup wizard) with the OXRMC AutoCal OpenXR layer installed.\n", stderr);
 		return false;
 	}
 	if (!client.status(st)) {

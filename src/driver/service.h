@@ -8,6 +8,7 @@
 // Settings are owned by the service thread; the hook reads only atomics derived from them.
 #pragma once
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -40,7 +41,37 @@ public:
 	// Called from IServerTrackedDeviceProvider::RunFrame.
 	void registerDevices();
 
+	// ---- OpenXR API layer (src/xrlayer): the same service hosted inside the game process. ----
+	// There is no vrserver there: the layer announces its devices itself, asks for corrections by time
+	// instead of submitting DriverPose_t, and lets the service thread sample the raw headset pose.
+	struct XrBackend {
+		// Raw (uncompensated) headset pose valid now, in the layer's tracking space. False if unavailable.
+		std::function<bool(Kinematics&)> sampleHmd;
+	};
+	// Call before loadSettings() / start(). Switches the SteamVR-only parts (wizard launch, marker device) off.
+	void setXrBackend(XrBackend backend);
+	// Replaces registerDevices(): the device with this id exists, with this OpenVR device class and name.
+	void addDevice(uint32_t id, int32_t deviceClass, const std::string& serial);
+	// Correction valid at 	ime (seconds, QueryPerformanceCounter clock). hmdWorld: the raw headset pose at
+	// that time, for the pose modifier; nullptr for other devices. False while nothing is to be compensated.
+	bool xrCorrection(double time, const Pose* hmdWorld, Correction& out);
+	bool xrCompensateControllers() const { return xrControllers_.load(std::memory_order_relaxed); }
+	bool xrZeroVelocities() const { return zeroVelocities_.load(std::memory_order_relaxed); }
+	// The runtime moved the origin of the tracking space (recentre). newInOld: pose of the new origin in the
+	// old space, if the runtime told us.
+	void xrOriginChanged(bool poseValid, const Pose& newInOld);
+
 private:
+	bool xrMode_ = false;
+	XrBackend xr_;
+	std::atomic<bool> xrControllers_{false};
+	std::atomic<bool> xrOriginDirty_{false};
+	std::mutex xrOriginMutex_;
+	bool xrOriginPoseValid_ = false;
+	Pose xrOriginPose_;
+	double xrLastSample_ = 0;
+	void tickXr(double now);
+
 	struct Device {
 		bool known = false;
 		int32_t deviceClass = 0;

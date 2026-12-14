@@ -621,6 +621,16 @@ bool saveLocked(const Settings& settings, std::string* error) {
 
 // ---------------------------------------------------------------- public interface
 
+namespace {
+std::wstring g_configDirName = L"OpenVR-MotionCompensation";
+std::wstring g_configFileName = L"OpenVR-MotionCompensation.ini";
+} // namespace
+
+void setConfigNames(const wchar_t* directoryName, const wchar_t* fileName) {
+	if (directoryName && *directoryName) g_configDirName = directoryName;
+	if (fileName && *fileName) g_configFileName = fileName;
+}
+
 std::filesystem::path configDirectory() {
 	try {
 		std::filesystem::path dir;
@@ -641,7 +651,7 @@ std::filesystem::path configDirectory() {
 				if (m > 0 && m < std::size(buf)) dir = buf;
 			}
 			if (dir.empty()) return {};
-			dir /= L"OpenVR-MotionCompensation";
+			dir /= g_configDirName;
 		}
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
@@ -654,9 +664,26 @@ std::filesystem::path configDirectory() {
 std::filesystem::path configFilePath() {
 	try {
 		const std::filesystem::path dir = configDirectory();
-		return dir.empty() ? dir : dir / L"OpenVR-MotionCompensation.ini";
+		return dir.empty() ? dir : dir / g_configFileName;
 	} catch (...) {
 		return {};
+	}
+}
+
+std::filesystem::path calibrationConfigFile() {
+	try {
+		const std::filesystem::path own = configFilePath();
+		std::error_code ec;
+		if (own.empty() || std::filesystem::exists(own, ec)) return own;
+		// The other backend's file: in the same folder when the folder is redirected, else in its own folder.
+		const bool ownIsXr = g_configFileName == kXrConfigFileName;
+		const wchar_t* otherDir = ownIsXr ? L"OpenVR-MotionCompensation" : kXrConfigDirName;
+		const wchar_t* otherFile = ownIsXr ? L"OpenVR-MotionCompensation.ini" : kXrConfigFileName;
+		const bool redirected = GetEnvironmentVariableW(detail::kConfigDirEnvVar, nullptr, 0) > 1;
+		const std::filesystem::path other = (redirected ? own.parent_path() : own.parent_path().parent_path() / otherDir) / otherFile;
+		return std::filesystem::exists(other, ec) ? other : own;
+	} catch (...) {
+		return configFilePath();
 	}
 }
 

@@ -544,7 +544,7 @@ void WizardCore::tick(double now) {
 	// Losing the driver or the headset in the middle of the flow: stop everything that moves.
 	const bool midFlow = page_ != Page::Welcome && page_ != Page::Problem && page_ != Page::Home && page_ != Page::Filters;
 	if (midFlow && now_ - lastAlive_ > 2.5) {
-		problem("The connection to the driver was lost. Is SteamVR still running?", Page::Welcome);
+		problem(opt_.openXr ? "The connection to the headset was lost. Is its software still running?" : "The connection to the driver was lost. Is SteamVR still running?", Page::Welcome);
 	} else if (midFlow && sender_.busy() && haveStatus_ && !flag(kStatusHmdSeen)) {
 		problem("The headset is no longer tracked, so the rig was brought back to rest.", Page::Welcome);
 	}
@@ -1103,12 +1103,12 @@ void WizardCore::buildView() {
 		     "automatically - no numbers to type in.");
 		text("You can press buttons with the laser pointer, with Enter on the keyboard, or simply by looking at them.");
 		const bool driver = alive_;
-		line(driver ? Line::Ok : Line::Pending, driver ? "Driver is running" : "Waiting for the driver - start SteamVR");
+		line(driver ? Line::Ok : Line::Pending, driver ? (opt_.openXr ? "Motion compensation layer is running" : "Driver is running") : (opt_.openXr ? "Waiting for the headset - switch it on and start its software (OpenXR runtime)" : "Waiting for the driver - start SteamVR"));
 		if (driver) {
 			const bool enabled = flag(kStatusEnabled);
 			if (!enabled) line(Line::Bad, "The driver is switched off in its configuration file (enabled = 0)");
 			else line(flag(kStatusHooked) ? Line::Ok : Line::Bad,
-			          flag(kStatusHooked) ? "Connected to SteamVR's tracking" : "The driver could not attach to SteamVR - restart SteamVR");
+			          flag(kStatusHooked) ? (opt_.openXr ? "Connected to the headset's tracking (OpenXR)" : "Connected to SteamVR's tracking") : (opt_.openXr ? "Motion compensation is switched off for this program" : "The driver could not attach to SteamVR - restart SteamVR"));
 			line(flag(kStatusHmdSeen) ? Line::Ok : Line::Pending,
 			     flag(kStatusHmdSeen) ? "Headset found" : "Waiting for the headset - switch it on and put it on");
 		}
@@ -1504,7 +1504,7 @@ void WizardCore::buildView() {
 		{
 			Choice c;
 			c.id = kChoice;
-			c.title = "Switch on automatically when SteamVR starts";
+			c.title = opt_.openXr ? "Switch on automatically when a game starts" : "Switch on automatically when SteamVR starts";
 			c.detail = autoActivate_ ? "On - compensation starts by itself a few seconds after the headset is found"
 			                         : "Off - you switch it on with CTRL + INS when you are seated";
 			c.toggle = true;
@@ -1526,7 +1526,7 @@ void WizardCore::buildView() {
 		const bool driver = alive_;
 		const bool active = flag(kStatusActive);
 		if (!driver) {
-			line(Line::Pending, "Waiting for the driver - is SteamVR running?");
+			line(Line::Pending, opt_.openXr ? "Waiting for the headset - is its software running?" : "Waiting for the driver - is SteamVR running?");
 		} else {
 			const TrackerType type = static_cast<TrackerType>(status_.trackerType);
 			if (!flag(kStatusHooked)) line(Line::Bad, "The driver could not attach to SteamVR - restart SteamVR");

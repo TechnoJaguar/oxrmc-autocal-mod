@@ -18,6 +18,10 @@ class QSystemTrayIcon;
 
 namespace ovrmc::updater {
 
+// Which package of a release this program belongs to: the zip whose name starts with this prefix. Default
+// "OVRMC-AutoCal" (the SteamVR driver package); the OpenXR desktop app sets "OXRMC-AutoCal". Call before the check.
+void setProduct(const QString& packagePrefix);
+
 // The version this program was built as, e.g. "1.0.0-rc3" (CMake: PROJECT_VERSION + OVRMC_VERSION_SUFFIX).
 QString currentVersion();
 

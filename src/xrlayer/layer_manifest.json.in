@@ -1,0 +1,14 @@
+{
+	"file_format_version": "1.0.0",
+	"api_layer": {
+		"name": "@OXRMC_LAYER_NAME@",
+		"library_path": ".\\@OXRMC_LAYER_NAME@.dll",
+		"api_version": "1.0",
+		"implementation_version": "1",
+		"description": "OXRMC AutoCal @OVRMC_APP_VERSION@: motion compensation with automatic pivot calibration",
+		"functions": {
+			"xrNegotiateLoaderApiLayerInterface": "xrNegotiateLoaderApiLayerInterface"
+		},
+		"disable_environment": "DISABLE_OXRMC_AUTOCAL"
+	}
+}

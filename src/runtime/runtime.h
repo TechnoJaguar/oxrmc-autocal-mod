@@ -17,6 +17,14 @@ namespace ovrmc {
 std::filesystem::path configDirectory();
 // <configDirectory>\OpenVR-MotionCompensation.ini
 std::filesystem::path configFilePath();
+// Another product sharing this code (the OpenXR layer) keeps its settings in its own folder and file.
+// Call once at startup, before anything reads the configuration. nullptr keeps the current name.
+inline constexpr wchar_t kXrConfigDirName[] = L"OXRMC-AutoCal";
+inline constexpr wchar_t kXrConfigFileName[] = L"OXRMC-AutoCal.ini";
+void setConfigNames(const wchar_t* directoryName, const wchar_t* fileName);
+// For programs that only read a calibration (ovrmc-screen): this program's own ini if it exists, otherwise the
+// ini of the other backend (SteamVR driver / OpenXR layer) if that one exists, otherwise configFilePath().
+std::filesystem::path calibrationConfigFile();
 // Settings with defaults, including the default keyboard shortcuts.
 Settings defaultSettings();
 // Loads the ini over `settings` (missing keys keep their current value, values are range-clamped).

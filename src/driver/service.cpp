@@ -54,6 +54,15 @@ Service::~Service() { stop(); }
 bool Service::loadSettings() {
 	std::string error;
 	settings_ = defaultSettings();
+	if (xrMode_) {
+		// No tracker on the rig and no dashboard here: start from a motion-software source.
+		settings_.tracker.type = TrackerType::FlyPt;
+		settings_.general.dashboardCompanion = false;
+		settings_.general.driveMarker = false;
+		std::error_code ec;
+		const std::filesystem::path ini = configFilePath();
+		if (!ini.empty() && !std::filesystem::exists(ini, ec)) saveConfig(settings_, &error);
+	}
 	if (!loadConfig(settings_, &error)) LOG_WARN("Could not load configuration (%s); using defaults", error.c_str());
 	logSetVerbose(settings_.general.verboseLogging);
 	return settings_.general.enabled;
@@ -155,6 +164,90 @@ bool Service::onPose(uint32_t id, const vr::DriverPose_t& in, vr::DriverPose_t& 
 	statTicks_.fetch_add(elapsed, std::memory_order_relaxed);
 	if (elapsed > statMaxTicks_.load(std::memory_order_relaxed)) statMaxTicks_.store(elapsed, std::memory_order_relaxed);
 	return modified;
+}
+
+// ---------------------------------------------------------------- OpenXR layer backend
+
+void Service::setXrBackend(XrBackend backend) {
+	xr_ = std::move(backend);
+	xrMode_ = true;
+}
+
+void Service::addDevice(uint32_t id, int32_t deviceClass, const std::string& serial) {
+	if (id >= vr::k_unMaxTrackedDeviceCount) return;
+	{
+		std::lock_guard lock(deviceMutex_);
+		devices_[id].known = true;
+		devices_[id].deviceClass = deviceClass;
+		devices_[id].serial = serial;
+	}
+	seenMask_.fetch_or(1ull << id, std::memory_order_relaxed);
+	knownMask_.fetch_or(1ull << id, std::memory_order_relaxed);
+	devicesDirty_.store(true);
+}
+
+bool Service::xrCorrection(double time, const Pose* hmdWorld, Correction& out) {
+	if (!enabled_.load(std::memory_order_relaxed)) return false;
+	const uint64_t t0 = ticksNow();
+	if (!engine_.correction(time, out)) return false;
+	if (hmdWorld) {
+		if (modifier_.load(std::memory_order_relaxed)) engine_.modifyForHmd(out, *hmdWorld);
+		const uint64_t elapsed = ticksNow() - t0;
+		statCalls_.fetch_add(1, std::memory_order_relaxed);
+		statTicks_.fetch_add(elapsed, std::memory_order_relaxed);
+		if (elapsed > statMaxTicks_.load(std::memory_order_relaxed)) statMaxTicks_.store(elapsed, std::memory_order_relaxed);
+	}
+	return true;
+}
+
+void Service::xrOriginChanged(bool poseValid, const Pose& newInOld) {
+	{
+		std::lock_guard lock(xrOriginMutex_);
+		xrOriginPoseValid_ = poseValid;
+		xrOriginPose_ = newInOld;
+	}
+	xrOriginDirty_.store(true);
+}
+
+// Service thread: sample the raw headset pose (200 Hz while a calibration records or verifies, 50 Hz
+// otherwise) and follow a moved tracking origin.
+void Service::tickXr(double now) {
+	const bool fast = autocalState_ == AutocalState::Capturing || autocalState_ == AutocalState::Verifying;
+	if (xr_.sampleHmd && now - xrLastSample_ >= (fast ? 0.005 : 0.02)) {
+		xrLastSample_ = now;
+		Kinematics hmd;
+		if (xr_.sampleHmd(hmd) && isFinite(hmd.pose.p) && isFinite(hmd.pose.q)) engine_.noteHmd(hmd);
+	}
+	if (!xrOriginDirty_.exchange(false)) return;
+	bool poseValid;
+	Pose newInOld;
+	{
+		std::lock_guard lock(xrOriginMutex_);
+		poseValid = xrOriginPoseValid_;
+		newInOld = xrOriginPose_;
+	}
+	TrackerSettings& t = settings_.tracker;
+	if (t.loadRefPoseFromFile) {
+		if (!poseValid) {
+			note("The headset was re-centred: the locked reference pose may be off; re-centre compensation (CTRL+DEL)");
+			return;
+		}
+		// Same physical place, expressed in the new space.
+		t.savedRef = compose(inverse(newInOld), t.savedRef);
+		t.savedRef.q = normalize(t.savedRef.q);
+		engine_.configure(settings_);
+		std::string error;
+		saveConfig(settings_, &error);
+	}
+	if (!engine_.calibrated()) return;
+	const bool wasActive = engine_.active();
+	if (engine_.calibrate() == CalibrationResult::Ok) {
+		if (wasActive) engine_.setActive(true);
+		note("The headset was re-centred: reference pose updated");
+	} else {
+		engine_.setActive(false);
+		note("The headset was re-centred: calibration lost, re-centre compensation (CTRL+DEL)");
+	}
 }
 
 // ---------------------------------------------------------------- device table
@@ -269,6 +362,7 @@ void Service::applySettings() {
 	for (const auto& e : errors) LOG_WARN("Shortcut: %s", e.c_str());
 	logSetVerbose(settings_.general.verboseLogging);
 	physical_.store(settings_.tracker.type == TrackerType::Physical);
+	xrControllers_.store(settings_.general.compensateControllers);
 	zeroVelocities_.store(settings_.general.zeroVelocities);
 	modifier_.store(settings_.modifier.enabled);
 	markerHidden_.store(settings_.general.driveMarker && !settings_.general.showMarker);
@@ -819,7 +913,7 @@ void Service::tickAutocal(double now) {
 // Every session: start the in-VR companion (dashboard tab) once the headset is alive; on the first run it
 // opens the setup wizard as well.
 void Service::tickWizardLaunch(double now) {
-	if (wizardLaunched_ || !settings_.general.enabled || !settings_.general.dashboardCompanion) return;
+	if (xrMode_ || wizardLaunched_ || !settings_.general.enabled || !settings_.general.dashboardCompanion) return;
 	const double seen = hmdFirstSeen_.load();
 	if (seen == 0 || now - seen < 3.0) return; // let SteamVR settle first
 	wizardLaunched_ = true;
@@ -899,6 +993,7 @@ void Service::publishStatus(double now) {
 
 	if (settings_.general.enabled) s.flags |= kStatusEnabled;
 	if (hooked_) s.flags |= kStatusHooked;
+	if (xrMode_) s.flags |= kStatusOpenXr;
 	if (engine_.active()) s.flags |= kStatusActive;
 	if (engine_.calibrated()) s.flags |= kStatusCalibrated;
 	if (settings_.tracker.loadRefPoseFromFile) s.flags |= kStatusReferenceLocked;
@@ -1092,6 +1187,7 @@ void Service::run() {
 				virtualConnected_ = false;
 			}
 
+			if (xrMode_) tickXr(now);
 			tickAutocal(now); // recording needs telemetry; verification works with any reference
 
 			Command command;

@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "headset_surface.h"
 #include "marker_math.h"
 
 struct ID3D11Device;
@@ -26,24 +27,13 @@ struct ID3D11Texture2D;
 
 namespace ovrmc::wizard {
 
-struct MarkerState {
-	bool show = false;
-	bool haveReference = false;
-	Pose reference;     // axis triad (red right, green up, blue forward)
-	bool havePivot = false;
-	Vec3 pivot;         // yellow "pivot" label
-	bool haveTracker = false;
-	Pose tracker;       // second triad (cyan / magenta / yellow): where the rig is now
-	Vec3 eye;           // raw headset position: labels turn towards it
-};
-
-class VrOverlay {
+class VrOverlay final : public HeadsetSurface {
 public:
 	static constexpr float kWidthMeters = 1.2f;     // floating panel
 	static constexpr float kDistanceMeters = 1.3f;
 	static constexpr float kDashboardWidthMeters = 2.5f;
 
-	~VrOverlay() { shutdown(); }
+	~VrOverlay() override { shutdown(); }
 
 	// True if vrserver.exe is running. init() is only attempted then, so the wizard never starts SteamVR.
 	static bool steamVrRunning();
@@ -51,31 +41,26 @@ public:
 	// VR_Init(VRApplication_Overlay). With `dashboard` the dashboard tab is registered (thumbnail from the
 	// PNG at iconPath). pixelWidth/Height: size of the widget.
 	bool init(int pixelWidth, int pixelHeight, bool dashboard, const QString& iconPath, std::string* error);
-	void shutdown();
+	void shutdown() override;
 	bool active() const { return initialised_; }
 
 	// Floating panel: created on first use, placed in front of the user when shown.
-	void setFloatingVisible(bool visible);
-	bool floatingVisible() const { return floatingShown_; }
-	bool dashboardVisible() const { return dashboardShown_; }       // our tab is open in the dashboard
-	bool anySurfaceVisible() const { return floatingShown_ || dashboardShown_; }
+	void setFloatingVisible(bool visible) override;
+	bool floatingVisible() const override { return floatingShown_; }
+	bool dashboardVisible() const override { return dashboardShown_; }       // our tab is open in the dashboard
+	bool anySurfaceVisible() const override { return floatingShown_ || dashboardShown_; }
 
 	// Places the floating panel 1.3 m in front of where the headset looks now (heading only, upright).
 	// With force = false it is only moved if the user has moved or turned well away from it.
-	bool place(bool force);
+	bool place(bool force) override;
 	// Uploads the image (RGBA8888) to every visible surface whose content differs.
-	void upload(const QImage& image);
+	void upload(const QImage& image) override;
 
-	struct Frame {
-		bool quit = false;      // SteamVR is shutting down
-		bool gazeValid = false; // the headset's forward ray hits the floating panel
-		QPointF gaze;           // widget pixels
-	};
 	// Pumps events of both surfaces into `target` (mouse) and computes the gaze point.
-	Frame poll(QWidget* target);
+	Frame poll(QWidget* target) override;
 
 	// Pivot marker. Call at <= 30 Hz; overlays are created on first use and only touched when something changed.
-	void setMarker(const MarkerState& state);
+	void setMarker(const MarkerState& state) override;
 
 private:
 	struct MarkerOverlay {

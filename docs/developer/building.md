@@ -13,6 +13,7 @@ and what it covers, the two hardware-free test hosts, and the packaging target.
 | Qt 6 (Widgets), MSVC kit | Needed for `ovrmc-wizard`, `ovrmc-panel` and `ovrmc-screen`. Developed with Qt 6.5.3 `msvc2019_64`. Without Qt these three are skipped with a status message; the driver, the libraries, `ovrmc-ctl` and most tests still build. |
 | x86 MSVC toolset | Optional. Builds the 32-bit FreeTrack / TrackIR client DLLs. |
 | PowerShell | Optional. Runs the installer tests. |
+| Network access at configure time | For the OpenXR layer: CMake fetches the Khronos OpenXR-SDK (tag `release-1.0.34`) into the build tree. Point `-DOVRMC_OPENXR_SDK_DIR=<checkout>` at an existing copy to build offline, or pass `-DOVRMC_BUILD_OPENXR=OFF` to leave the layer and the wizard's OpenXR mode out. |
 
 In the repository, no download needed:
 
@@ -255,6 +256,29 @@ Details:
 
 The application icon `src/panel/ovrmc.ico` is drawn by `packaging/tools/make_icon.ps1` and
 compiled into the panel and the screen tool as a Windows resource.
+
+## The OpenXR layer
+
+`src/xrlayer` builds `XR_APILAYER_NOVENDOR_oxrmc_autocal.dll` and its manifest into
+`<build>/oxrmc-autocal`. `-DOVRMC_ONLY=xrlayer` builds it with its libraries and tests only.
+Its test hosts (the fake runtime inside `ovrmc_xr_harness`, and `oxrmc_null_runtime` behind the real
+OpenXR loader for `ovrmc_xr_e2e`) and what they need are described in
+[openxr-layer.md](openxr-layer.md#tests).
+
+```
+cmake --build build --config Release --target oxrmc_dist
+```
+
+assembles `<build>/dist/OXRMC-AutoCal/` and `OXRMC-AutoCal-<version>.zip`
+(`packaging/openxr/assemble_openxr_dist.cmake`). `oxrmc_packaging_tests` runs the installer and the
+uninstaller on temporary folders and a registry key of their own.
+
+To try a build without installing it, register the manifest by hand (as administrator) and remove
+the value again afterwards:
+
+```
+reg add "HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit" /v "<build>\oxrmc-autocal\XR_APILAYER_NOVENDOR_oxrmc_autocal.json" /t REG_DWORD /d 0
+```
 
 ## Troubleshooting the build
 

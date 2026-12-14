@@ -103,17 +103,23 @@ int sliderPosition(const QDoubleSpinBox* spin) {
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-	setWindowTitle(QStringLiteral("OVRMC Desktop App"));
-	clock_.start();
-
-	// Same folder as the driver: OVRMC_CONFIG_DIR if set, otherwise %LOCALAPPDATA%\OpenVR-MotionCompensation.
+// The SteamVR driver and the OpenXR layer keep separate settings: same folder as the backend, i.e.
+// OVRMC_CONFIG_DIR if set, otherwise %LOCALAPPDATA%\OpenVR-MotionCompensation or %LOCALAPPDATA%\OXRMC-AutoCal.
+void MainWindow::setBackend(bool openXr) {
+	openXr_ = openXr;
+	setWindowTitle(openXr ? QStringLiteral("OXRMC AutoCal Desktop App") : QStringLiteral("OVRMC Desktop App"));
+	const QString name = openXr ? QStringLiteral("OXRMC-AutoCal") : QStringLiteral("OpenVR-MotionCompensation");
 	configDir_ = QProcessEnvironment::systemEnvironment().value(QStringLiteral("OVRMC_CONFIG_DIR"));
 	if (configDir_.isEmpty()) {
 		const QString local = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation); // %LOCALAPPDATA%
-		configDir_ = QDir(local).filePath(QStringLiteral("OpenVR-MotionCompensation"));
+		configDir_ = QDir(local).filePath(name);
 	}
-	iniPath_ = QDir(configDir_).filePath(QStringLiteral("OpenVR-MotionCompensation.ini"));
+	iniPath_ = QDir(configDir_).filePath(name + QStringLiteral(".ini"));
+}
+
+MainWindow::MainWindow(bool openXr, QWidget* parent) : QMainWindow(parent) {
+	clock_.start();
+	setBackend(openXr);
 
 	auto* central = new QWidget;
 	auto* root = new QVBoxLayout(central);
@@ -238,7 +244,10 @@ QWidget* MainWindow::buildToolsRow() {
 		                                  "(drivers\\%1\\wizard) - run install.bat first.").arg(QLatin1String(kDriverFolderName)));
 	}
 	connect(wizard, &QPushButton::clicked, this, [this] {
-		startTool(wizardExecutable(), {QStringLiteral("--desktop"), QStringLiteral("--force")}, QStringLiteral("Setup wizard"));
+		// With the OpenXR layer the wizard is the OpenXR application the layer measures in: it needs the headset.
+		startTool(wizardExecutable(), openXr_ ? QStringList{QStringLiteral("--openxr"), QStringLiteral("--force")}
+		                                      : QStringList{QStringLiteral("--desktop"), QStringLiteral("--force")},
+		          QStringLiteral("Setup wizard"));
 	});
 	row->addWidget(wizard);
 
@@ -262,6 +271,8 @@ QWidget* MainWindow::buildToolsRow() {
 QString MainWindow::wizardExecutable() const {
 	const QString relative = QStringLiteral("wizard/ovrmc-wizard.exe");
 	QStringList driverDirs;
+	// OXRMC AutoCal installs the wizard next to this program.
+	driverDirs.append(QCoreApplication::applicationDirPath());
 	const QString recorded = readJsonObject(QDir(configDir_).filePath(QStringLiteral("install.json")))
 	                             .value(QStringLiteral("driverDir")).toString();
 	if (!recorded.isEmpty()) driverDirs.append(recorded);
@@ -788,6 +799,13 @@ void MainWindow::poll() {
 			lastCounter_ = st.statusCounter;
 			counterSeen_ = true;
 			running = lastAdvance_ > connectedAt_ && now - lastAdvance_ <= kStaleMs;
+			// Follow the backend that is really there: its settings live in its own folder.
+			if (running && ((st.flags & kStatusOpenXr) != 0) != openXr_) {
+				setBackend((st.flags & kStatusOpenXr) != 0);
+				loadIni();
+				statusBar()->showMessage(openXr_ ? QStringLiteral("Connected to the OpenXR layer (OXRMC AutoCal)")
+				                                 : QStringLiteral("Connected to the SteamVR driver"), 8000);
+			}
 		}
 		// Release the mapping of a dead or hung driver so a restarted one can create a fresh channel.
 		if (!running && (!client_.driverAlive(3000) || now - lastAdvance_ > 3000)) {
@@ -805,7 +823,8 @@ void MainWindow::poll() {
 	}
 	if (!running) {
 		const bool plainlyAbsent = connectError_.isEmpty() || connectError_.contains(QLatin1String("not found"));
-		connectionLabel_->setText(plainlyAbsent ? QStringLiteral("Driver not running — start SteamVR")
+		connectionLabel_->setText(plainlyAbsent ? (openXr_ ? QStringLiteral("Not running — the OpenXR layer runs while a VR game or the setup wizard is open")
+		                                                   : QStringLiteral("Driver not running — start SteamVR"))
 		                                        : QStringLiteral("Driver not running — %1").arg(connectError_));
 		return;
 	}

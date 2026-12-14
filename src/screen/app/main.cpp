@@ -60,7 +60,7 @@ int runSelftest(double seconds, const std::string& profileName) {
 	            sourceTypeName(profile.source.type));
 
 	Settings mainSettings;
-	const std::filesystem::path mainIni = configFilePath();
+	const std::filesystem::path mainIni = calibrationConfigFile();
 	std::error_code ec;
 	const bool haveMain = !mainIni.empty() && std::filesystem::exists(mainIni, ec) && loadConfig(mainSettings);
 	std::printf("main ini: %ls (%s)\n", mainIni.c_str(), haveMain ? "loaded" : "not found");
