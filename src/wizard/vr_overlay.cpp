@@ -11,6 +11,8 @@
 #include <tlhelp32.h>
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 
 #include <openvr.h>
@@ -29,6 +31,32 @@ constexpr vr::ETrackingUniverseOrigin kPanelUniverse = vr::TrackingUniverseStand
 constexpr vr::ETrackingUniverseOrigin kMarkerUniverse = vr::TrackingUniverseRawAndUncalibrated;
 
 constexpr float kAxisLength = 0.25f, kTrackerAxisLength = 0.18f, kLabelWidth = 0.12f;
+
+// A few lines about how the panel reaches the headset, in <settings folder>\wizard.log (started anew by every
+// wizard process). The wizard has no console when the driver starts it.
+void wizardLog(const char* format, ...) {
+	static bool first = true;
+	wchar_t folder[1024];
+	DWORD n = GetEnvironmentVariableW(L"OVRMC_CONFIG_DIR", folder, 1000);
+	if (n == 0 || n >= 1000) {
+		n = GetEnvironmentVariableW(L"LOCALAPPDATA", folder, 900);
+		if (n == 0 || n >= 900) return;
+		wcscat_s(folder, L"\\OpenVR-MotionCompensation");
+	}
+	wcscat_s(folder, L"\\wizard.log");
+	FILE* file = nullptr;
+	if (_wfopen_s(&file, folder, first ? L"w" : L"a") != 0 || !file) return;
+	first = false;
+	SYSTEMTIME now;
+	GetLocalTime(&now);
+	std::fprintf(file, "%02d:%02d:%02d.%03d ", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+	va_list args;
+	va_start(args, format);
+	std::vfprintf(file, format, args);
+	va_end(args);
+	std::fputc('\n', file);
+	std::fclose(file);
+}
 
 double monotonicSeconds() { return static_cast<double>(GetTickCount64()) * 0.001; }
 
@@ -266,8 +294,17 @@ bool VrOverlay::place(bool force) {
 
 void VrOverlay::upload(const QImage& image) {
 	if (!initialised_ || image.isNull() || image.format() != QImage::Format_RGBA8888) return;
-	vr::IVROverlay* overlay = vr::VROverlay();
-	(void)overlay;
+	// SetOverlayRaw makes SteamVR build a new texture for every picture, which flickers at the wizard's rate.
+	// Without a GPU texture the panel is therefore refreshed at most 4 times a second; poll() delivers the rest.
+	if (!device_) {
+		const ULONGLONG now = GetTickCount64();
+		if (now - lastRawUpload_ < 250) {
+			pendingRaw_ = image;
+			return;
+		}
+		lastRawUpload_ = now;
+	}
+	pendingRaw_ = QImage();
 	if (floatingShown_ && image != lastFloating_) {
 		lastFloating_ = image;
 		uploadTo(floating_, floatingGpu_, lastFloating_);
@@ -296,10 +333,13 @@ void VrOverlay::initGpu() {
 	if (FAILED(hr)) {
 		device_ = nullptr;
 		context_ = nullptr;
+		wizardLog("panel upload: no D3D11 device (0x%08lX, adapter %d); using SetOverlayRaw, at most 4 pictures a second", hr, adapterIndex);
 	}
 }
 
 void VrOverlay::releaseGpu() {
+	if (sync_) sync_->Release();
+	sync_ = nullptr;
 	for (GpuSurface* s : {&floatingGpu_, &dashboardGpu_}) {
 		for (ID3D11Texture2D*& t : s->texture)
 			if (t) {
@@ -321,36 +361,58 @@ void VrOverlay::uploadTo(unsigned long long handle, GpuSurface& surface, const Q
 		for (ID3D11Texture2D*& t : surface.texture) {
 			if (t) t->Release();
 			t = nullptr;
-			D3D11_TEXTURE2D_DESC desc{};
-			desc.Width = w;
-			desc.Height = h;
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; // byte order of QImage::Format_RGBA8888
-			desc.SampleDesc.Count = 1;
-			desc.Usage = D3D11_USAGE_DEFAULT;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-			desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-			if (FAILED(device_->CreateTexture2D(&desc, nullptr, &t))) t = nullptr;
 		}
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = w;
+		desc.Height = h;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; // byte order of QImage::Format_RGBA8888
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+		desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+		if (FAILED(device_->CreateTexture2D(&desc, nullptr, &surface.texture[0]))) surface.texture[0] = nullptr;
 		surface.width = image.width();
 		surface.height = image.height();
 	}
-	ID3D11Texture2D* texture = device_ ? surface.texture[surface.next] : nullptr;
+	// ONE texture per surface, rewritten in place. Two textures used in turn (rc5) still flickered: the
+	// compositor samples our texture from its own device, with no ordering against our writes, so now and then
+	// it showed the texture that had just been handed over before its new content had arrived - i.e. the
+	// picture of two updates ago - and it had to open a different shared texture on every update. With a
+	// single texture the worst case is one update shown a frame late.
+	ID3D11Texture2D* texture = device_ ? surface.texture[0] : nullptr;
 	if (texture) {
 		// QImage rows of RGBA8888 are 4 * width bytes without padding.
 		context_->UpdateSubresource(texture, 0, nullptr, image.constBits(), w * 4, 0);
+		// Hand it over only when the GPU has really written it (an event query completes after everything before it).
+		if (!sync_) {
+			D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
+			if (FAILED(device_->CreateQuery(&query, &sync_))) sync_ = nullptr;
+		}
+		if (sync_) context_->End(sync_);
 		context_->Flush();
+		if (sync_) {
+			const ULONGLONG start = GetTickCount64();
+			while (context_->GetData(sync_, nullptr, 0, 0) == S_FALSE && GetTickCount64() - start < 30) SwitchToThread();
+		}
 		vr::Texture_t tex{texture, vr::TextureType_DirectX, vr::ColorSpace_Auto};
-		if (overlay->SetOverlayTexture(handle, &tex) == vr::VROverlayError_None) {
-			surface.next ^= 1;
+		const vr::EVROverlayError error = overlay->SetOverlayTexture(handle, &tex);
+		if (error == vr::VROverlayError_None) {
+			if (!gpuLogged_) {
+				gpuLogged_ = true;
+				wizardLog("panel upload: D3D11 shared texture %u x %u, rewritten in place", w, h);
+			}
+			++gpuUploads_;
 			return;
 		}
+		wizardLog("panel upload: SetOverlayTexture failed (%s); using SetOverlayRaw, at most 4 pictures a second",
+		          overlay->GetOverlayErrorNameFromEnum(error));
 		releaseGpu(); // SteamVR did not take it: use the raw path from now on
 	}
 	overlay->SetOverlayRaw(handle, const_cast<uchar*>(image.constBits()), w, h, 4);
+	++rawUploads_;
 }
-
 void VrOverlay::hover(QWidget* widget) {
 	if (widget == hoverWidget_) return;
 	if (hoverWidget_) {
@@ -421,6 +483,16 @@ void VrOverlay::handleEvent(QWidget* target, unsigned long long source, const vo
 VrOverlay::Frame VrOverlay::poll(QWidget* target) {
 	Frame frame;
 	if (!initialised_) return frame;
+	if (!pendingRaw_.isNull() && GetTickCount64() - lastRawUpload_ >= 250) {
+		const QImage pending = pendingRaw_;
+		upload(pending);
+	}
+	// Once every 10 s: how the panel was fed, for reports about flicker.
+	if (const ULONGLONG now = GetTickCount64(); now - lastUploadReport_ >= 10000) {
+		if (gpuUploads_ || rawUploads_) wizardLog("panel uploads in the last 10 s: %u as texture, %u raw", gpuUploads_, rawUploads_);
+		gpuUploads_ = rawUploads_ = 0;
+		lastUploadReport_ = now;
+	}
 	vr::IVROverlay* overlay = vr::VROverlay();
 	vr::VREvent_t event;
 

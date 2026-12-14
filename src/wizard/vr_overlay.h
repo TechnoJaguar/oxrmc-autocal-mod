@@ -24,6 +24,7 @@
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11Texture2D;
+struct ID3D11Query;
 
 namespace ovrmc::wizard {
 
@@ -74,9 +75,11 @@ private:
 	bool createMarkerOverlays();
 	void putMarker(size_t index, bool show, const Mat34& transform);
 
-	// The panel picture goes to SteamVR as a D3D11 texture of ours (SetOverlayTexture), two per surface used in
-	// turn. SetOverlayRaw, which made SteamVR re-create the texture on every update, flickered heavily in the
-	// headset at the wizard's ~30 uploads a second. SetOverlayRaw stays as the fallback if D3D11 is unavailable.
+	// The panel picture goes to SteamVR as a D3D11 texture of ours (SetOverlayTexture): one per surface, rewritten
+	// in place and handed over once the GPU has written it. SetOverlayRaw, which makes SteamVR re-create the texture
+	// on every update, flickered heavily at the wizard's ~30 uploads a second; two textures used in turn (rc5) still
+	// flickered. SetOverlayRaw stays as the fallback if D3D11 is unavailable, limited to 4 pictures a second.
+	// Which way is in use is written to wizard.log in the settings folder. (Only texture[0] is used.)
 	struct GpuSurface {
 		ID3D11Texture2D* texture[2]{};
 		int next = 0, width = 0, height = 0;
@@ -87,6 +90,11 @@ private:
 	ID3D11Device* device_ = nullptr;
 	ID3D11DeviceContext* context_ = nullptr;
 	GpuSurface floatingGpu_, dashboardGpu_;
+	ID3D11Query* sync_ = nullptr;         // tells when a texture write has reached the GPU
+	bool gpuLogged_ = false;
+	unsigned gpuUploads_ = 0, rawUploads_ = 0;
+	unsigned long long lastUploadReport_ = 0, lastRawUpload_ = 0;
+	QImage pendingRaw_;                   // raw path: the newest picture not shown yet (rate limit)
 
 	bool initialised_ = false;
 	int pixelWidth_ = 0, pixelHeight_ = 0;

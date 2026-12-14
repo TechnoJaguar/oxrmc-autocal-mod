@@ -134,6 +134,11 @@ struct XrOverlay::Impl {
 	Swapchain panel;
 	std::vector<Swapchain> markerChains; // 0-2 reference colours, 3-5 tracker colours, 6 reference label, 7 pivot label
 	bool markerFailed = false;
+	// The picture on the panel and how many of the swapchain's images still hold an older one. A runtime hands
+	// the images out in turn; any image that is not the newest shows an OLD picture whenever the compositor
+	// reaches for it (seen in a headset as flicker). So every new picture is written into every image, one a frame.
+	QImage current;
+	size_t stale = 0;
 	bool placed = false;
 	Pose panelPose;
 	Vec3 headAtPlacement;
@@ -187,8 +192,12 @@ struct XrOverlay::Impl {
 		XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
 		wait.timeout = 1'000'000'000;
 		const bool waited = XR_UNQUALIFIED_SUCCESS(xrWaitSwapchainImage(chain.handle, &wait));
-		if (waited && index < chain.images.size())
+		if (waited && index < chain.images.size()) {
 			context->UpdateSubresource(chain.images[index], 0, nullptr, pixels.constBits(), static_cast<UINT>(pixels.bytesPerLine()), 0);
+			// Send the write to the GPU before the image is released: the compositor reads it from another device.
+			// (No waiting for it to finish: that cost 8 ms a frame, and every image gets the newest picture anyway.)
+			context->Flush();
+		}
 		XrSwapchainImageReleaseInfo done{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
 		xrReleaseSwapchainImage(chain.handle, &done);
 		if (waited) chain.filled = true;
@@ -329,6 +338,8 @@ struct XrOverlay::Impl {
 		instance = XR_NULL_HANDLE;
 		release(context);
 		release(device);
+		current = QImage();
+		stale = 0;
 		sessionRunning = false;
 		placed = false;
 		markerFailed = false;
@@ -471,14 +482,16 @@ struct XrOverlay::Impl {
 			std::lock_guard lock(mutex);
 			if (placeRequest < request) placeRequest = request; // no head pose yet: keep the wish
 		}
-		if (!picture.isNull() && !fill(panel, picture)) {
-			std::lock_guard lock(mutex);
-			imageDirty = true; // try again with the next frame
+		if (!picture.isNull()) {
+			current = picture;
+			stale = panel.images.size();
 		}
+		if (stale > 0 && !current.isNull() && fill(panel, current)) --stale;
 
 		std::vector<XrCompositionLayerQuad> quads;
 		quads.reserve(16);
-		if (state.shouldRender) {
+		// (Also when the runtime says shouldRender = false: dropping the layers for single frames would blink.)
+		{
 			if (show && placed && panel.filled) quads.push_back(quad(worldSpace, panel, panelPose, kWidthMeters, false));
 			if (mark.show && createMarkerChains()) {
 				const bool reference = mark.haveReference, tracker = mark.haveTracker;
