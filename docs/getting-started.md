@@ -331,7 +331,7 @@ drive a little and look at the cockpit.
   pivot, because only a fixed pivot is safe to activate unattended.
 - Reminders: `CTRL+INS` switches compensation on and off; `CTRL+DEL` re-centres it.
 - **Vibration filter** opens the filter page, see [daily-use.md](daily-use.md#vibration-filter).
-- **Save and close** stores `auto_activate`, sets `wizard_completed = 1` and saves.
+- **Save and close** stores `auto_activate`, sets `wizard_completed = 1` and saves. An end card follows: who made the software, the projects it builds on, and two charities that help more people play video games. **Close** ends the wizard.
 
 ### "Something needs your attention"
 

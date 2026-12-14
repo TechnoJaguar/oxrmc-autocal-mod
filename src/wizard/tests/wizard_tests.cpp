@@ -450,6 +450,14 @@ void testManualSenderFlow() {
 	check(!h.view().choices[0].checked, "auto-activation can be switched off");
 	h.click(kChoice);
 	h.click(kPrimary);
+	// saving leads to the end card, which names the author, the original projects and the two charities
+	const bool card = h.run(5, [&] { return h.core->page() == Page::Credits; });
+	const std::string cardText = h.view().title + " " + h.allText();
+	check(card && !h.core->closed() && contains(cardText, "Made by Silyn") && contains(cardText, "OpenVR-MotionCompensation") &&
+	          contains(cardText, "OpenXR-MotionCompensation") && contains(cardText, "opentrack") && contains(cardText, "www.ablegamers.org") &&
+	          contains(cardText, "www.specialeffect.org.uk") && h.view().buttons.size() == 1,
+	      "end card after saving: author, original projects, donation hint, one Close button");
+	h.click(kPrimary);
 	const bool closed = h.run(5, [&] { return h.core->closed(); });
 	check(closed && h.core->exitCode() == 0 && h.link.values["startup.auto_activate"] == "1" && h.link.wizardCompleted() && h.link.saves == 1,
 	      "finish: auto_activate=1, wizard_completed=1, saved, exit 0");
@@ -907,6 +915,8 @@ void testProbePage() {
 	      "verdict from the probe residual, headset figure explained: \"%s\"", h.view().intro.empty() ? "" : h.view().intro[0].c_str());
 	h.click(kPrimary);
 	h.click(kPrimary);
+	h.run(5, [&] { return h.core->page() == Page::Credits; });
+	h.click(kPrimary); // the end card's Close
 	h.run(5, [&] { return h.core->closed(); });
 	check(h.core->closed() && h.link.probeSerial.empty() && contains(h.core->reportLine(), " probe=1 verifyProbeRmsMm=0.600"), "finished: probe cleared in the driver; report has the probe figures");
 
@@ -976,6 +986,9 @@ void testDashboardHome() {
 	h.click(kChoice + 1);
 	h.toPage(Page::VerifyResult, 40);
 	h.click(kPrimary);
+	h.click(kPrimary);
+	h.run(5, [&] { return h.core->page() == Page::Credits; });
+	check(h.core->page() == Page::Credits && !h.core->closed(), "dashboard: the end card is shown before going back to the home page");
 	h.click(kPrimary);
 	const bool home = h.run(5, [&] { return h.core->page() == Page::Home; });
 	check(home && !h.core->closed() && h.link.saves == 1 && contains(h.allText(), "Last check: view moved 1.2 mm"),
