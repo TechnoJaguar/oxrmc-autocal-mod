@@ -1,3 +1,6 @@
+// Parts of this file are a port of source code of OpenXR-MotionCompensation
+// (https://github.com/BuzzteeBear/OpenXR-MotionCompensation), Copyright (c) 2022 Sebastian Veith, published under
+// the GNU LGPL 2.1 and used here under the GNU GPL 3 as that licence permits. See THIRD-PARTY-NOTICES.md.
 // Translation (EMA / DEMA / TEMA) and rotation (cascaded slerp) filters. Internal to ovrmc_core.
 // Strength semantics follow OXRMC at 90 Hz (alpha = 1 - strength per sample) but are made
 // sample-rate independent: alpha(dt) = 1 - strength^(dt * 90).

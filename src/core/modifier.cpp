@@ -1,3 +1,6 @@
+// Parts of this file are a port of source code of OpenXR-MotionCompensation
+// (https://github.com/BuzzteeBear/OpenXR-MotionCompensation), Copyright (c) 2022 Sebastian Veith, published under
+// the GNU LGPL 2.1 and used here under the GNU GPL 3 as that licence permits. See THIRD-PARTY-NOTICES.md.
 #include "modifier.h"
 
 // Convention note: OXRMC's Pose::Multiply(a, b) applies a first, then b, i.e. compose(b, a) here.

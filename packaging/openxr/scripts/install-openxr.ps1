@@ -117,7 +117,7 @@ function Invoke-Install {
 		if (Test-Dir $to) { Remove-Tree $to }
 		if (Test-Dir $from) { Copy-Tree $from $to }
 	}
-	foreach ($file in 'uninstall.bat', 'README.txt', 'LICENSE', 'THIRD-PARTY.md', 'VERSION.txt') {
+	foreach ($file in 'uninstall.bat', 'README.txt', 'LICENSE', 'THIRD-PARTY.md', 'THIRD-PARTY-NOTICES.md', 'VERSION.txt') {
 		$from = Join-Path $source $file
 		if (Test-File $from) { [System.IO.File]::Copy($from, (Join-Path $installDir $file), $true) }
 	}

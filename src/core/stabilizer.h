@@ -1,3 +1,6 @@
+// Parts of this file are a port of source code of OpenXR-MotionCompensation
+// (https://github.com/BuzzteeBear/OpenXR-MotionCompensation), Copyright (c) 2022 Sebastian Veith, published under
+// the GNU LGPL 2.1 and used here under the GNU GPL 3 as that licence permits. See THIRD-PARTY-NOTICES.md.
 // Input stabilizer: port of OXRMC's BiQuadStabilizer (2nd-order Butterworth low-pass per DOF,
 // angles filtered as sin/cos pairs), but with the coefficients tracking the real sample rate.
 // Internal to ovrmc_core. Not thread-safe (the Compensator serialises access).

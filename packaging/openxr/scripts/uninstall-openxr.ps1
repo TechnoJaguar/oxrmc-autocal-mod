@@ -94,7 +94,7 @@ function Invoke-Uninstall {
 		$dir = Join-Path $installDir $part
 		if (Test-Dir $dir) { Remove-Tree $dir }
 	}
-	foreach ($file in 'uninstall.bat', 'README.txt', 'LICENSE', 'THIRD-PARTY.md', 'VERSION.txt', $script:XrMarkerFileName) {
+	foreach ($file in 'uninstall.bat', 'README.txt', 'LICENSE', 'THIRD-PARTY.md', 'THIRD-PARTY-NOTICES.md', 'VERSION.txt', $script:XrMarkerFileName) {
 		$path = Join-Path $installDir $file
 		if (Test-File $path) { [System.IO.File]::Delete($path) }
 	}

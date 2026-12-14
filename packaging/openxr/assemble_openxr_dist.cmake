@@ -30,9 +30,9 @@ endfunction()
 
 # ---- top level and scripts
 set(XR_PACKAGING "${DIST_PACKAGING_DIR}/openxr")
-dist_require("${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}")
+dist_require("${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/THIRD-PARTY-NOTICES.md" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}")
 file(COPY "${XR_PACKAGING}/install.bat" "${XR_PACKAGING}/uninstall.bat" "${XR_PACKAGING}/README.txt"
-          "${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}"
+          "${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/THIRD-PARTY-NOTICES.md" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}"
      DESTINATION "${OUT}")
 file(COPY "${XR_PACKAGING}/scripts/install-openxr.ps1" "${XR_PACKAGING}/scripts/uninstall-openxr.ps1"
           "${XR_PACKAGING}/scripts/common-openxr.ps1" "${DIST_PACKAGING_DIR}/scripts/common.ps1"

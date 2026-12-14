@@ -27,9 +27,9 @@ function(dist_require)
 endfunction()
 
 # ---- top level
-dist_require("${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}")
+dist_require("${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/THIRD-PARTY-NOTICES.md" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}")
 file(COPY "${DIST_PACKAGING_DIR}/install.bat" "${DIST_PACKAGING_DIR}/uninstall.bat" "${DIST_PACKAGING_DIR}/README.txt"
-          "${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}"
+          "${DIST_SOURCE_DIR}/LICENSE" "${DIST_SOURCE_DIR}/THIRD-PARTY-NOTICES.md" "${DIST_SOURCE_DIR}/src/screen/THIRD-PARTY.md" "${DIST_VERSION_FILE}"
      DESTINATION "${OUT}")
 file(COPY "${DIST_PACKAGING_DIR}/scripts/install.ps1" "${DIST_PACKAGING_DIR}/scripts/uninstall.ps1"
           "${DIST_PACKAGING_DIR}/scripts/common.ps1"
