@@ -145,16 +145,20 @@ The repository also builds the SteamVR driver it shares its code with. See
 
 - **OpenVR-MotionCompensation**, the upstream project of the SteamVR edition this code base grew
   from: <https://github.com/openvrmc/OpenVR-MotionCompensation>. Its sources are kept in `legacy/`.
-- **OpenXR-MotionCompensation** (OXRMC) by BuzzteeBear is the feature reference: virtual trackers,
-  centre-of-rotation offsets, filters, input stabilizer, pose modifier, shortcut layout and ini key
-  names follow it. This project is a separate implementation and shares no code with it.
+- **OpenXR-MotionCompensation** (OXRMC) by Sebastian Veith ("BuzzteeBear"),
+  <https://github.com/BuzzteeBear/OpenXR-MotionCompensation>: parts of the compensation engine are
+  ports of its code (centre-of-rotation placement, rig pose from telemetry, pose modifier, input
+  stabilizer, the filter recurrences), and the ini key names, shortcut layout and feature set follow
+  it. The OpenXR layer of this project is its own implementation. What was ported, and under which
+  terms, is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - **opentrack**: the mapping spline, the Accela and EWMA filters and the FreeTrack pieces of the
   screen tool are ported from it (ISC licence).
 - The **OpenXR SDK** (Khronos), the **OpenVR SDK**, **MinHook** and **Qt 6**.
 
 ## Licence
 
-GPL-3.0, see [LICENSE](LICENSE). Third-party notices for the screen-correction component are in
+GPL-3.0, see [LICENSE](LICENSE). Third-party notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and, for the screen-correction component, in
 [src/screen/THIRD-PARTY.md](src/screen/THIRD-PARTY.md). "TrackIR" is a trademark of NaturalPoint
 Inc.; this project is not affiliated with or endorsed by NaturalPoint, Valve, Khronos, SimHub or any
 other vendor named here.
