@@ -13,7 +13,9 @@ namespace ovrmc::wizard {
 
 enum class Page {
 	Welcome, Source, PhysicalRest, Posture, Probe, Motion, Safety, Recording, Result, ApplyQuestion, Verify, VerifyResult,
-	Finish, Problem,
+	Finish,
+	Credits, // the end card after a completed setup: who made this, the projects it builds on, a donation hint
+	Problem,
 	Home,   // --dashboard: the compact companion page shown while the wizard is not running
 	Filters,// vibration filter (input stabilizer) and smoothing strengths; reached from the home and finish pages
 	Closed

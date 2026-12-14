@@ -81,6 +81,7 @@ const char* pageName(Page page) {
 	case Page::Verify: return "verify";
 	case Page::VerifyResult: return "verify_result";
 	case Page::Finish: return "finish";
+	case Page::Credits: return "credits";
 	case Page::Problem: return "problem";
 	case Page::Home: return "home";
 	case Page::Filters: return "filters";
@@ -508,6 +509,12 @@ void WizardCore::click(int id) {
 			setPhase(1);
 		}
 		break;
+	case Page::Credits:
+		if (id == kPrimary) {
+			if (opt_.dashboard) go(Page::Home);
+			else close(0);
+		}
+		break;
 	case Page::Problem:
 		if (id == kPrimary) {
 			summary_.error.clear();
@@ -542,7 +549,8 @@ void WizardCore::tick(double now) {
 	}
 
 	// Losing the driver or the headset in the middle of the flow: stop everything that moves.
-	const bool midFlow = page_ != Page::Welcome && page_ != Page::Problem && page_ != Page::Home && page_ != Page::Filters;
+	const bool midFlow = page_ != Page::Welcome && page_ != Page::Problem && page_ != Page::Home && page_ != Page::Filters &&
+	                     page_ != Page::Credits;
 	if (midFlow && now_ - lastAlive_ > 2.5) {
 		problem(opt_.openXr ? "The connection to the headset was lost. Is its software still running?" : "The connection to the driver was lost. Is SteamVR still running?", Page::Welcome);
 	} else if (midFlow && sender_.busy() && haveStatus_ && !flag(kStatusHmdSeen)) {
@@ -586,7 +594,7 @@ void WizardCore::tickMarkerDevice() {
 			markerForced_ = true;
 			link_.setValue("startup.show_marker", "1");
 		}
-	} else if (page_ == Page::Home || page_ == Page::Finish || page_ == Page::Welcome) {
+	} else if (page_ == Page::Home || page_ == Page::Finish || page_ == Page::Credits || page_ == Page::Welcome) {
 		restoreMarkerDevice();
 	}
 }
@@ -953,8 +961,7 @@ void WizardCore::tickFinish() {
 		summary_.ok = true;
 		summary_.error.clear();
 		clearProbe(); // later calibrations measure with the headset again unless a controller is chosen again
-		if (opt_.dashboard) go(Page::Home);
-		else close(0);
+		go(Page::Credits); // the end card; its button closes (or returns to the dashboard home page)
 	} else if (inPhase() > 3.0) {
 		problem("The settings could not be saved: " + driverMessage(status_), Page::Finish);
 	}
@@ -1022,6 +1029,7 @@ void WizardCore::tickAuto() {
 		break;
 	}
 	case Page::Finish: click(kPrimary); break;
+	case Page::Credits: click(kPrimary); break;
 	case Page::Problem: failAuto(problemText_); break;
 	default: break;
 	}
@@ -1520,6 +1528,17 @@ void WizardCore::buildView() {
 		line(Line::Bullet, "Picture jitters when haptic effects fire (e.g. traction loss)? Try the vibration filter.");
 		button(kSecondary, "Vibration filter", false, phase_ == 0);
 		button(kPrimary, "Save and close", true, phase_ == 0);
+		break;
+	case Page::Credits:
+		v.step = v.stepCount;
+		v.title = "Made by Silyn";
+		text("Special thanks to the original projects:");
+		line(Line::Bullet, "OpenVR-MotionCompensation - the openvrmc project and its contributors");
+		line(Line::Bullet, "OpenXR-MotionCompensation - Sebastian Veith (BuzzteeBear)");
+		line(Line::Bullet, "opentrack - Stanislaw Halik and contributors");
+		line(Line::Text, "If you appreciated this app, please consider a donation to www.ablegamers.org or "
+		                 "www.specialeffect.org.uk to help more people play video games!");
+		button(kPrimary, "Close", true);
 		break;
 	case Page::Home: {
 		v.title = "Motion compensation";
