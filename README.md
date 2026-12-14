@@ -65,9 +65,8 @@ a pose is never compensated twice by the two of them.
 
 This is a release candidate. Be aware of how narrow the testing is.
 
-**In real headsets:** the engine, the calibration and the wizard are those of OVRMC AutoCal, which
-has been run on a Bigscreen Beyond and a Shiftall MeganeX Neo, both SteamVR headsets. The OpenXR
-layer itself has only had short runs by the author, with SteamVR as the OpenXR runtime.
+**In real headsets:** run by the author on a Bigscreen Beyond and a Shiftall MeganeX Neo. Both are
+SteamVR headsets, so those runs had SteamVR as the OpenXR runtime.
 
 **In automated tests only:**
 

@@ -3,9 +3,8 @@
 This page covers the OpenXR API layer: what it is for, how to install it, the first run, daily use,
 what differs from the SteamVR driver, and what to check when something does not work.
 
-> **Status.** Release candidate. The engine, the calibration and the wizard are those of OVRMC
-> AutoCal, which has been run on a Bigscreen Beyond and a Shiftall MeganeX Neo (SteamVR). The OpenXR
-> layer itself has only had short runs in a headset, with SteamVR as the OpenXR runtime. **Other
+> **Status.** Release candidate. It has been run in two real headsets, a Bigscreen Beyond and a
+> Shiftall MeganeX Neo, both with SteamVR as the OpenXR runtime. **Other
 > OpenXR runtimes** (Meta Link, VDXR, PimaxXR, Varjo, Windows Mixed Reality) **have only been
 > covered by the automated tests**, which run the real layer behind the real OpenXR loader against
 > a simulated headset and rig. Keep your motion software's emergency stop within reach and start
@@ -129,7 +128,7 @@ Files in `%LOCALAPPDATA%\OXRMC-AutoCal`:
 
 ## Limits
 
-- **Hardly tested in headsets, and not at all on runtimes other than SteamVR.** See the status note at the top.
+- **Tested in two SteamVR headsets only; not on runtimes other than SteamVR.** See the status note at the top.
 - **No physical tracker and no controller probe.** The reference is rig telemetry only. If your
   motion software publishes no telemetry, this edition cannot help yet.
 - **Nothing is drawn into the game.** There is no status panel, crosshair or marker inside a running
