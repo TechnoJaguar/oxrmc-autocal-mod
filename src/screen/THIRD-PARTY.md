@@ -48,12 +48,14 @@ purpose with or without fee is hereby granted, provided that the above
 copyright notice and this permission notice appear in all copies.
 ```
 
-## Data file
+## Game list (per-game interface keys): not included
 
-`data/facetracknoir supported games.csv` (installed next to the program) is an unmodified copy of
-opentrack's `settings/facetracknoir supported games.csv`, the FaceTrackNoIR / opentrack list of
-TrackIR game ids and their interface keys. It is distributed under the notices above. If the file
-is missing the TrackIR output still works, with all-zero keys.
+No list of game ids and interface keys is part of this project or its packages. Games are served
+key-free unless the user supplies a list. The program can, on the user's request and after saying
+what it is, download the list the opentrack project publishes
+(`settings/facetracknoir supported games.csv` in <https://github.com/opentrack/opentrack>) into the
+user's own settings folder. That file is opentrack's and stays under their terms; it is never
+redistributed by this project. The reader for its format (`outputs.cpp`) is listed above.
 
 ## TrackIR ("NPClient") interface - provenance of `clients/npclient.cpp` and `clients/np_interop.h`
 

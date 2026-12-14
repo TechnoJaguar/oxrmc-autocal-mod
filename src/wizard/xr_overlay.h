@@ -14,8 +14,8 @@
 // All OpenXR and D3D11 work happens on one thread of its own, because xrWaitFrame blocks. That thread
 // also keeps trying to get a session, so the headset may be switched on after the wizard was started.
 //
-// STATUS: written against the OpenXR 1.0 specification and compiled, exercised without a headset
-// only. UNVERIFIED in a real headset.
+// STATUS: written against the OpenXR 1.0 specification. Short runs in a headset with SteamVR as the OpenXR
+// runtime; with other runtimes only against the tests' null runtime.
 #pragma once
 #include <memory>
 #include <string>

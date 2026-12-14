@@ -40,7 +40,7 @@ Where things land:
 | Path | Content |
 |---|---|
 | `build/00vrmotioncompensation/` | The ready-to-copy SteamVR driver folder: manifest, `resources/`, `bin/win64/driver_00vrmotioncompensation.dll`, `wizard/ovrmc-wizard.exe` with its Qt runtime and `openvr_api.dll`. |
-| `build/screen/` | `ovrmc-screen.exe`, `freetrackclient64.dll`, `NPClient64.dll`, `TrackIR.exe`, the 32-bit DLLs, the game list, `THIRD-PARTY.md`, Qt runtime. |
+| `build/screen/` | `ovrmc-screen.exe`, `freetrackclient64.dll`, `NPClient64.dll`, `TrackIR.exe`, the 32-bit DLLs, `THIRD-PARTY.md`, Qt runtime. |
 | `build/src/panel/Release/` | `ovrmc-panel.exe` with its Qt runtime. |
 | `build/src/client/Release/` | `ovrmc-ctl.exe`. |
 | `build/dist/` | The release folder and zip, after building `ovrmc_dist`. |

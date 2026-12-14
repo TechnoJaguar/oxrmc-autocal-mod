@@ -13,7 +13,9 @@
 
 namespace ovrmc::screen {
 
-// ---------- TrackIR game-key table (opentrack's "facetracknoir supported games.csv") ----------
+// ---------- TrackIR game-key table ----------
+// Not shipped with this program. A user may supply one (the format of opentrack's "facetracknoir supported
+// games.csv"); without it every game is served key-free, which is all that games on the plain interface need.
 struct GameEntry {
 	std::string name;
 	std::array<unsigned char, 8> table{};
@@ -21,9 +23,12 @@ struct GameEntry {
 
 class GameTable {
 public:
-	static constexpr const char* kFileName = "facetracknoir supported games.csv";
 	// Columns: No;Game Name;Game protocol;Supported since;Verified;By;INTERNATIONAL_ID;FTN_ID
 	bool load(const std::filesystem::path& csv);
+	void clear() {
+		games_.clear();
+		loaded_ = false;
+	}
 	bool loaded() const { return loaded_; }
 	size_t size() const { return games_.size(); }
 	// Unknown id: returns false, zero table.

@@ -50,11 +50,11 @@ file(COPY "${DIST_WIZARD_DIR}" DESTINATION "${OUT}/app"
 
 # ---- the desktop programs
 dist_require("${DIST_PANEL_EXE}" "${DIST_CTL_EXE}" "${DIST_SCREEN_DIR}/ovrmc-screen.exe"
-             "${DIST_SCREEN_DIR}/freetrackclient64.dll" "${DIST_SCREEN_DIR}/facetracknoir supported games.csv")
+             "${DIST_SCREEN_DIR}/freetrackclient64.dll")
 file(COPY "${DIST_PANEL_EXE}" "${DIST_CTL_EXE}" "${DIST_SCREEN_DIR}/ovrmc-screen.exe" DESTINATION "${OUT}/app")
 file(GLOB screen_companions
      "${DIST_SCREEN_DIR}/freetrackclient*.dll" "${DIST_SCREEN_DIR}/NPClient*.dll" "${DIST_SCREEN_DIR}/TrackIR.exe"
-     "${DIST_SCREEN_DIR}/*.csv" "${DIST_SCREEN_DIR}/THIRD-PARTY.md")
+     "${DIST_SCREEN_DIR}/THIRD-PARTY.md")
 file(COPY ${screen_companions} DESTINATION "${OUT}/app")
 execute_process(
 	COMMAND "${DIST_WINDEPLOYQT}" --no-translations --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw

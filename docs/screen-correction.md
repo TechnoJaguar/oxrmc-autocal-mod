@@ -302,16 +302,33 @@ Writes the FreeTrack shared memory (`FT_SharedMem`, mutex `FT_Mutext`) the way o
 Games load `freetrackclient64.dll` (or the 32-bit `freetrackclient.dll`) to read it. They find the
 DLL through a registry entry; see [Registering the client DLLs](#registering-the-client-dlls).
 
-### TrackIR
+### TrackIR-compatible interface
 
 Uses the same shared memory plus this project's own client DLLs, `NPClient64.dll` and
-`NPClient.dll`. Enabling it also starts a small `TrackIR.exe` stand-in, because some games check
-that a process of that name is running. The stand-in does nothing else, and only the process
-started by `ovrmc-screen` is ever terminated by it.
+`NPClient.dll`, which games that support TrackIR load.
 
-When a game connects, the Home and Outputs pages show "TrackIR game connected: <name> (id n)". The
-name and the per-game key come from `facetracknoir supported games.csv` next to the program
-(opentrack's list). If the file is missing, the output still works with all-zero keys.
+**Per-game keys.** Games on the newer "enhanced" form of that interface expect every frame to be
+scrambled with a key of their own. **No keys are shipped with this program.** Without one, a game
+is served key-free, which is what most games expect. By the list the opentrack project publishes,
+the games that do expect a key include rFactor 2, Project CARS 2, DiRT 2 / 3, DCS, IL-2 Great
+Battles, Elite Dangerous, Star Citizen and ArmA 3; iRacing, Assetto Corsa, ACC, RaceRoom, Le Mans
+Ultimate, BeamNG, the truck simulators, MSFS and X-Plane do not. This has not been checked game by
+game here.
+
+For a game that needs a key you have three ways:
+
+| Way | How |
+|---|---|
+| Fetch opentrack's list | Outputs page, "Get the game list from opentrack…". After you confirm, the file is downloaded from opentrack's repository on GitHub into your settings folder (`trackir-game-list.csv`) and used from then on. "Remove it" deletes it. |
+| Use a list of your own | Put a file in the same format at that path, or name one per profile with `out.game_list` in `ScreenCorrection.ini`. |
+| Go through opentrack | Enable the UDP output here, select "UDP over network" as opentrack's input, and let opentrack talk to the game. |
+
+**The `TrackIR.exe` stand-in.** A few games only switch head tracking on while a process of that
+name runs. "Also start a TrackIR.exe stand-in" (off by default, per profile) starts a small program
+that does nothing else. Only the process started by `ovrmc-screen` is ever terminated by it.
+
+When a game connects, the Home and Outputs pages show its id, and its name if a game list is
+present.
 
 Provenance, in short: the NPClient DLLs and `TrackIR.exe` are written from scratch for this
 project. No NaturalPoint software, SDK or header was used. Three items must match the original

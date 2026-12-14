@@ -230,6 +230,8 @@ void readProfile(const Section& sec, Profile& p) {
 	OutputSettings& o = p.outputs;
 	r.get("out.freetrack", o.freetrack);
 	r.get("out.trackir", o.trackir);
+	r.get("out.trackir_process", o.trackirProcess);
+	r.get("out.game_list", o.gameList);
 	r.get("out.vjoy", o.vjoy);
 	r.get("out.vjoy_device", o.vjoyDevice, 1, 16);
 	std::string map;
@@ -321,6 +323,10 @@ void writeProfile(std::ostream& os, const Profile& p) {
 	const OutputSettings& o = p.outputs;
 	os << "out.freetrack = " << (o.freetrack ? 1 : 0) << "\n";
 	os << "out.trackir = " << (o.trackir ? 1 : 0) << "\n";
+	os << "; start a TrackIR.exe stand-in process (only for games that look for that process)\n";
+	os << "out.trackir_process = " << (o.trackirProcess ? 1 : 0) << "\n";
+	os << "; optional game list of your own for games that need a per-game key (none is shipped); empty = no keys\n";
+	os << "out.game_list = " << escape(o.gameList) << "\n";
 	os << "out.vjoy = " << (o.vjoy ? 1 : 0) << "\n";
 	os << "out.vjoy_device = " << o.vjoyDevice << "\n";
 	os << "; vJoy axis (0..5 = X Y Z RX RY RZ, -1 = none) for TX TY TZ yaw pitch roll\n";

@@ -39,14 +39,28 @@
 namespace ovrmc::updater {
 namespace {
 
-constexpr const wchar_t* kReleasesUrl = L"https://api.github.com/repos/TechnoJaguar/ovrmc-autocal-mod/releases?per_page=15";
-constexpr const char* kReleasesPage = "https://github.com/TechnoJaguar/ovrmc-autocal-mod/releases";
+constexpr const char* kOxrmcProduct = "OXRMC-AutoCal";
 constexpr qint64 kCheckEverySecs = 6 * 3600;
 constexpr qint64 kMaxZipBytes = 512ll * 1024 * 1024;
 
 std::atomic<bool> g_busy{false};
 // Which package of a release is ours: "OVRMC-AutoCal" (SteamVR driver) or "OXRMC-AutoCal" (OpenXR layer).
 QString g_product = QStringLiteral("OVRMC-AutoCal");
+bool g_productSet = false;
+
+// Each package has its own repository. A program installed from the OpenXR package (it sits next to the layer's
+// folder) belongs to that one even if nobody told it so (ovrmc-screen is shipped with both).
+const QString& product() {
+	if (!g_productSet) {
+		g_productSet = true;
+		const QString manifest = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../layer/XR_APILAYER_NOVENDOR_oxrmc_autocal.json"));
+		if (QFileInfo::exists(manifest)) g_product = QString::fromLatin1(kOxrmcProduct);
+	}
+	return g_product;
+}
+QString repository() { return product() == QLatin1String(kOxrmcProduct) ? QStringLiteral("oxrmc-autocal-mod") : QStringLiteral("ovrmc-autocal-mod"); }
+std::wstring releasesUrl() { return (QStringLiteral("https://api.github.com/repos/TechnoJaguar/") + repository() + QStringLiteral("/releases?per_page=15")).toStdWString(); }
+QString releasesPage() { return QStringLiteral("https://github.com/TechnoJaguar/") + repository() + QStringLiteral("/releases"); }
 
 QSettings settings() { return QSettings(QStringLiteral("OVRMC"), QStringLiteral("AutoCal")); }
 
@@ -173,7 +187,7 @@ bool runHidden(const QString& commandLine, const QString& workDir, DWORD timeout
 
 bool fetchNewest(Release& out, QString& error) {
 	std::string body;
-	if (!httpGet(kReleasesUrl, L"application/vnd.github+json",
+	if (!httpGet(releasesUrl(), L"application/vnd.github+json",
 	             [&](const char* d, DWORD n) { body.append(d, n); return body.size() < 8u * 1024 * 1024; }, {}, error))
 		return false;
 	const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(body));
@@ -193,11 +207,11 @@ bool fetchNewest(Release& out, QString& error) {
 		rel.tag = tag;
 		rel.name = r.value(QStringLiteral("name")).toString(tag);
 		rel.notes = r.value(QStringLiteral("body")).toString();
-		rel.page = r.value(QStringLiteral("html_url")).toString(QString::fromLatin1(kReleasesPage));
+		rel.page = r.value(QStringLiteral("html_url")).toString(releasesPage());
 		for (const QJsonValue& a : r.value(QStringLiteral("assets")).toArray()) {
 			const QJsonObject asset = a.toObject();
 			const QString name = asset.value(QStringLiteral("name")).toString();
-			if (!name.startsWith(g_product, Qt::CaseInsensitive) || !name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) continue;
+			if (!name.startsWith(product(), Qt::CaseInsensitive) || !name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) continue;
 			rel.zipName = name;
 			rel.zipUrl = asset.value(QStringLiteral("browser_download_url")).toString();
 			rel.zipSize = static_cast<qint64>(asset.value(QStringLiteral("size")).toDouble());
@@ -206,7 +220,7 @@ bool fetchNewest(Release& out, QString& error) {
 			break;
 		}
 		// The OpenXR package is published with some releases only: one without it is not an update for it.
-		if (rel.zipUrl.isEmpty() && g_product != QStringLiteral("OVRMC-AutoCal")) continue;
+		if (rel.zipUrl.isEmpty() && product() != QStringLiteral("OVRMC-AutoCal")) continue;
 		out = rel;
 		found = true;
 	}
@@ -388,7 +402,9 @@ void offer(QWidget* window, const Release& rel) {
 } // namespace
 
 void setProduct(const QString& packagePrefix) {
-	if (!packagePrefix.isEmpty()) g_product = packagePrefix;
+	if (packagePrefix.isEmpty()) return;
+	g_product = packagePrefix;
+	g_productSet = true;
 }
 
 QString currentVersion() { return QString::fromLatin1(OVRMC_APP_VERSION); }

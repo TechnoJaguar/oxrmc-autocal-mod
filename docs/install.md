@@ -26,7 +26,7 @@ The release archive is `OVRMC-AutoCal-<version>.zip`. It unpacks to a folder `OV
 | `driver\00vrmotioncompensation\` | The complete SteamVR driver folder: `driver.vrdrivermanifest`, `resources\`, `bin\win64\driver_00vrmotioncompensation.dll`, and `wizard\ovrmc-wizard.exe` with its Qt runtime and `openvr_api.dll`. |
 | `app\ovrmc-panel.exe` | "OVRMC Desktop App": settings and live status. |
 | `app\ovrmc-ctl.exe` | Command-line client. |
-| `app\ovrmc-screen.exe` | Screen correction, with the FreeTrack / TrackIR client DLLs, the `TrackIR.exe` stand-in and the game list next to it. |
+| `app\ovrmc-screen.exe` | Screen correction, with the FreeTrack and TrackIR-compatible client DLLs and the optional `TrackIR.exe` stand-in next to it. No game key list is included. |
 
 The Qt runtime and the Visual C++ runtime DLLs are placed next to the programs, so nothing else
 has to be installed. If the build machine had no redistributable runtime DLLs, the archive needs

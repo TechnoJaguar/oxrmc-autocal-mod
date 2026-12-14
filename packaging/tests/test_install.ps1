@@ -126,7 +126,6 @@ function New-FakeDist([string]$dist) {
 	Write-Bytes (Join-Path $a 'NPClient64.dll') 800 26
 	Write-Bytes (Join-Path $a 'NPClient.dll') 750 27
 	Write-Bytes (Join-Path $a 'TrackIR.exe') 500 28
-	Write-Text (Join-Path $a 'facetracknoir supported games.csv') 'a;b;c'
 	Write-Text (Join-Path $a 'THIRD-PARTY.md') 'fake third party'
 	Write-Bytes (Join-Path $a 'Qt6Core.dll') 3000 29
 	Write-Bytes (Join-Path $a 'platforms\qwindows.dll') 2000 30

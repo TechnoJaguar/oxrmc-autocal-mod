@@ -13,8 +13,10 @@ namespace ovrmc::screen {
 struct EngineOptions {
 	// Object names of the FreeTrack shared memory (tests and --selftest use private ones).
 	FreeTrackNames ftNames;
-	// Folder holding TrackIR.exe and the game csv (normally the program's folder).
+	// Folder holding the TrackIR.exe stand-in (normally the program's folder).
 	std::filesystem::path appDir;
+	// A game list the user fetched or placed themselves (none is shipped). Used when the profile names none.
+	std::filesystem::path userGameList;
 	// Testing: read the telemetry from this mapping (FlyPT layout: six doubles sway, surge, heave,
 	// yaw, roll, pitch) instead of the motion software's well-known ones.
 	std::wstring telemetryMapping;

@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <filesystem>
 #include <cmath>
 
 #include "../../runtime/runtime.h"
@@ -223,7 +224,7 @@ QWidget* MainWindow::buildHome() {
 			runDetail->setText(QStringLiteral("Press Start, then start the game. Telemetry and the model below are live either way."));
 		} else {
 			runState->setText(s.enabled ? QStringLiteral("Feeding the game") : QStringLiteral("Paused - sending the neutral pose"));
-			QString d = s.gameId != 0 ? QStringLiteral("TrackIR game connected: %1 (id %2). ")
+			QString d = s.gameId != 0 ? QStringLiteral("Game connected through the TrackIR-compatible interface: id %2 %1. ")
 			                                .arg(QString::fromStdString(connectedGameName(runningExes_, s.gameId, s.gameName)))
 			                                .arg(s.gameId)
 			                          : QString();
@@ -300,7 +301,7 @@ QWidget* MainWindow::buildHome() {
 		QLabel* text;
 	};
 	std::vector<Row> rows;
-	const char* const names[4] = {"FreeTrack 2.0", "TrackIR", "vJoy", "UDP (opentrack)"};
+	const char* const names[4] = {"FreeTrack 2.0", "TrackIR-compatible", "vJoy", "UDP (opentrack)"};
 	for (const char* n : names) {
 		auto* h = new QHBoxLayout();
 		auto* light = new Light();
@@ -346,13 +347,13 @@ QWidget* MainWindow::buildHome() {
 	auto* exes = new QLineEdit();
 	exes->setPlaceholderText(QStringLiteral("executables, e.g. acs.exe; AC2-Win64-Shipping.exe (empty: not a game profile)"));
 	gamesRow->addWidget(exes, 3);
-	gamesRow->addWidget(new QLabel(QStringLiteral("TrackIR ids")));
+	gamesRow->addWidget(new QLabel(QStringLiteral("Game ids")));
 	auto* ids = new QLineEdit();
 	ids->setPlaceholderText(QStringLiteral("e.g. 1002"));
-	ids->setToolTip(QStringLiteral("The id a game reports when it connects through TrackIR (shown above while it runs)."));
+	ids->setToolTip(QStringLiteral("The id a game reports when it connects through the TrackIR-compatible interface (shown above while it runs)."));
 	gamesRow->addWidget(ids, 1);
 	auto* bAddConnected = button(QStringLiteral("Add connected game"));
-	bAddConnected->setToolTip(QStringLiteral("Adds the TrackIR id of the game connected right now."));
+	bAddConnected->setToolTip(QStringLiteral("Adds the id of the game connected right now."));
 	gamesRow->addWidget(bAddConnected);
 	notesBody->addLayout(gamesRow);
 	loaders_.push_back([this, exes, ids] {
@@ -507,7 +508,7 @@ QWidget* MainWindow::buildSetup() {
 		                                         "registered (Outputs page). For vJoy, bind the axes in the game's controls with "
 		                                         "the output-axis pulse on the Test page."));
 		v->addWidget(boundCheck(QStringLiteral("FreeTrack 2.0"), [](Profile& p) -> bool& { return p.outputs.freetrack; }));
-		v->addWidget(boundCheck(QStringLiteral("TrackIR"), [](Profile& p) -> bool& { return p.outputs.trackir; }));
+		v->addWidget(boundCheck(QStringLiteral("TrackIR-compatible"), [](Profile& p) -> bool& { return p.outputs.trackir; }));
 		v->addWidget(boundCheck(QStringLiteral("vJoy"), [](Profile& p) -> bool& { return p.outputs.vjoy; }));
 		auto* row = new QHBoxLayout();
 		auto* toOut = button(QStringLiteral("Outputs page"));
@@ -1117,21 +1118,57 @@ QWidget* MainWindow::buildOutputs() {
 
 	{ // FreeTrack + TrackIR
 		QVBoxLayout* v = nullptr;
-		QFrame* card = makeCard(QStringLiteral("FreeTrack 2.0 and TrackIR"), &v,
+		QFrame* card = makeCard(QStringLiteral("FreeTrack 2.0 and TrackIR-compatible"), &v,
 		                        QStringLiteral("Both use the same shared memory. A game finds the tracker through a registry entry "
 		                                       "pointing at the client files next to this program."));
 		header(v, boundCheck(QStringLiteral("FreeTrack 2.0"), [](Profile& p) -> bool& { return p.outputs.freetrack; }), &EngineSnapshot::freetrack);
-		auto* tirCheck = boundCheck(QStringLiteral("TrackIR (NPClient, starts a TrackIR.exe stand-in)"),
+		auto* tirCheck = boundCheck(QStringLiteral("TrackIR-compatible interface (NPClient)"),
 		                            [](Profile& p) -> bool& { return p.outputs.trackir; });
+		auto* tirProcess = boundCheck(QStringLiteral("Also start a TrackIR.exe stand-in (only for games that look for that process)"),
+		                              [](Profile& p) -> bool& { return p.outputs.trackirProcess; });
 #ifndef OVRMC_HAVE_NPCLIENT
 		tirCheck->setEnabled(false);
 		tirCheck->setToolTip(QStringLiteral("This build does not include the TrackIR client pieces (OVRMC_BUILD_NPCLIENT=OFF)."));
 #endif
 		header(v, tirCheck, &EngineSnapshot::trackir);
+		v->addWidget(tirProcess);
+		{ // per-game keys: none shipped; the user may fetch opentrack's list
+			auto* row = new QHBoxLayout();
+			row->setSpacing(10);
+			auto* state = mutedLabel(QString());
+			state->setWordWrap(true);
+			auto* fetch = button(QStringLiteral("Get the game list from opentrack…"));
+			auto* drop = button(QStringLiteral("Remove it"));
+			row->addWidget(state, 1);
+			row->addWidget(fetch);
+			row->addWidget(drop);
+			v->addLayout(row);
+			const auto refresh = [state, drop] {
+				std::error_code ec;
+				const bool have = std::filesystem::exists(userGameListPath(), ec);
+				state->setText(have ? QStringLiteral("Game list: yours, fetched from opentrack. Games that expect a per-game key get it.")
+				                    : QStringLiteral("Game list: none. Games are served key-free, which most accept. A few (for example rFactor 2, "
+				                                     "Project CARS 2, DCS, Elite Dangerous) expect a per-game key; this program ships none."));
+				drop->setVisible(have);
+			};
+			loaders_.push_back(refresh);
+			connect(fetch, &QPushButton::clicked, this, [this, refresh] {
+				fetchGameList();
+				refresh();
+			});
+			connect(drop, &QPushButton::clicked, this, [this, refresh] {
+				removeGameList();
+				refresh();
+			});
+#ifndef OVRMC_HAVE_NPCLIENT
+			tirProcess->setEnabled(false);
+			fetch->setEnabled(false);
+#endif
+		}
 		auto* game = mutedLabel(QString());
 		v->addWidget(game);
 		live_.push_back([game](const EngineSnapshot& s) {
-			game->setText(s.gameId != 0 ? QStringLiteral("TrackIR game connected: %1 (id %2)").arg(QString::fromStdString(s.gameName)).arg(s.gameId)
+			game->setText(s.gameId != 0 ? QStringLiteral("Game connected through the TrackIR-compatible interface: id %2 %1").arg(QString::fromStdString(s.gameName)).arg(s.gameId)
 			                            : QString());
 			game->setVisible(s.gameId != 0);
 		});
@@ -1149,7 +1186,7 @@ QWidget* MainWindow::buildOutputs() {
 		mode->setMinimumWidth(310);
 		regRow->addWidget(mode);
 		auto* regFt = new QCheckBox(QStringLiteral("FreeTrack"));
-		auto* regNp = new QCheckBox(QStringLiteral("TrackIR"));
+		auto* regNp = new QCheckBox(QStringLiteral("TrackIR-compatible"));
 		regRow->addWidget(regFt);
 		regRow->addWidget(regNp);
 		regRow->addStretch(1);
@@ -1500,7 +1537,7 @@ QWidget* MainWindow::buildOptions() {
 		QFrame* card = makeCard(QStringLiteral("About"), &v);
 		v->addWidget(mutedLabel(QStringLiteral("Settings file: %1").arg(QString::fromStdWString(screenConfigPath().wstring()))));
 		v->addWidget(mutedLabel(QStringLiteral("Mapping curves, the Accela and EWMA filters, the FreeTrack writer and client are ported "
-		                                       "from opentrack (ISC licence); the game list is opentrack's. The TrackIR client is our "
+		                                       "from opentrack (ISC licence); no game list is included. The TrackIR-compatible client is our "
 		                                       "own. See THIRD-PARTY.md next to the program. Not affiliated with NaturalPoint, "
 		                                       "Qubic System or the opentrack project.")));
 		body->addWidget(card);

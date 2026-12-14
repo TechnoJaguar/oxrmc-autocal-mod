@@ -25,9 +25,6 @@ add_subdirectory(clients)
 
 # Data files next to the program.
 add_custom_target(ovrmc_screen_data ALL
-	COMMAND ${CMAKE_COMMAND} -E copy_if_different
-	        "${CMAKE_CURRENT_SOURCE_DIR}/data/facetracknoir supported games.csv"
-	        "${SCREEN_DIR}/facetracknoir supported games.csv"
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/THIRD-PARTY.md" "${SCREEN_DIR}/THIRD-PARTY.md"
 	VERBATIM)
 
@@ -55,8 +52,7 @@ endif()
 if(OVRMC_BUILD_TESTS)
 	add_executable(ovrmc_screen_tests tests/screen_tests.cpp tests/test_math.cpp tests/test_io.cpp tests/test_games.cpp tests/test_util.h)
 	target_link_libraries(ovrmc_screen_tests PRIVATE ovrmc_screen_core)
-	target_compile_definitions(ovrmc_screen_tests PRIVATE "OVRMC_SCREEN_DIR=\"${SCREEN_DIR}\""
-		"OVRMC_SCREEN_CSV=\"${CMAKE_CURRENT_SOURCE_DIR}/data/facetracknoir supported games.csv\"")
+	target_compile_definitions(ovrmc_screen_tests PRIVATE "OVRMC_SCREEN_DIR=\"${SCREEN_DIR}\"")
 	add_dependencies(ovrmc_screen_tests ovrmc_ftclient)
 	set(_screen_groups spline model filters freetrack vjoy udp registry settings games e2e)
 	if(OVRMC_BUILD_NPCLIENT)

@@ -16,7 +16,7 @@ add_executable(ovrmc-screen WIN32
 	widgets.h
 	style.h
 	qt_msvc_compat.h)
-target_link_libraries(ovrmc-screen PRIVATE ovrmc_screen_core Qt6::Widgets)
+target_link_libraries(ovrmc-screen PRIVATE ovrmc_screen_core Qt6::Widgets urlmon)
 if(OVRMC_BUILD_NPCLIENT)
 	target_compile_definitions(ovrmc-screen PRIVATE OVRMC_HAVE_NPCLIENT=1)
 	add_dependencies(ovrmc-screen ovrmc_npclient ovrmc_trackir_dummy)

@@ -145,26 +145,42 @@ bool checksumValid(TirData f) {
 void testTrackIr() {
 	std::printf("trackir (private objects)\n");
 	CHECK(sizeof(TirData) == 68);
+	// No game list is shipped. The reader is tested with a list made up here: one row on the keyed
+	// ("enhanced") interface with an invented key, one "V160" row without a key.
+	const std::filesystem::path listFile = std::filesystem::temp_directory_path() / ("ovrmc_test_game_list_" + std::to_string(GetCurrentProcessId()) + ".csv");
+	{
+		FILE* f = nullptr;
+		CHECK(_wfopen_s(&f, listFile.c_str(), L"wb") == 0 && f);
+		if (f) {
+			std::fputs("No;Game Name;Game protocol;Supported since;Verified;By;INTERNATIONAL_ID;FTN_ID\r\n", f);
+			std::fputs("1;Keyed Test Game;FreeTrack20;V170;V;test;1006;0058A1B2C3D40511223300\r\n", f);
+			std::fputs("2;Plain Test Game;FreeTrack20;V160;;;13601;0001AABBCCDD0102030400\r\n", f);
+			std::fputs("a line that is not a row\r\n", f);
+			std::fclose(f);
+		}
+	}
 	GameTable table;
-	CHECK(table.load(OVRMC_SCREEN_CSV));
-	std::printf("  game table: %zu ids\n", table.size());
-	CHECK(table.size() > 500);
+	CHECK(table.load(listFile));
+	CHECK(table.size() == 2);
 	GameEntry dcs;
-	CHECK(table.lookup(1006, dcs)); // row "88;DCS;FreeTrack20;V170;V;EmBeES;1006;(removed)"
-	CHECK(dcs.name == "DCS");
+	CHECK(table.lookup(1006, dcs));
+	CHECK(dcs.name == "Keyed Test Game");
+	// key bytes 2..5 and 6..9 of the id column, each group in reverse order
 	const unsigned char dcsKey[8] = {0xD4, 0xC3, 0xB2, 0xA1, 0x33, 0x22, 0x11, 0x05};
 	CHECK(std::memcmp(dcs.table.data(), dcsKey, 8) == 0);
 	GameEntry old;
 	CHECK(table.lookup(13601, old)); // a "V160" row: listed, but no key
-	CHECK(old.name == "18 Wheels of Steel: Haulin'");
+	CHECK(old.name == "Plain Test Game");
 	CHECK(old.table == (std::array<unsigned char, 8>{}));
 	GameEntry unknown;
 	CHECK(!table.lookup(64999, unknown));
-	// the copy shipped next to the program is the same file
-	GameTable shipped;
-	CHECK(shipped.load(std::filesystem::path(OVRMC_SCREEN_DIR) / GameTable::kFileName));
-	CHECK(shipped.size() == table.size());
-
+	GameTable none;
+	CHECK(!none.load(listFile.wstring() + L".missing") && !none.loaded());
+	table.clear();
+	CHECK(!table.loaded() && table.size() == 0);
+	CHECK(table.load(listFile));
+	std::error_code listEc;
+	std::filesystem::remove(listFile, listEc);
 	FreeTrackOutput out;
 	out.setGameTable(&table);
 	CHECK(out.open(ftEnv().names));
@@ -214,7 +230,7 @@ void testTrackIr() {
 	const Axes pose{1.5, -2.0, 3.0, 10.0, -5.0, 7.0};
 	out.write(pose, pose); // the tracker sees GameID 1006: publishes the key, echoes the id
 	CHECK(out.gameId() == 1006);
-	CHECK(out.gameName() == "DCS");
+	CHECK(out.gameName() == "Keyed Test Game");
 	out.write(pose, pose);
 
 	TirData f{};
@@ -234,7 +250,7 @@ void testTrackIr() {
 	CHECK_NEAR(f.ty, -20.0 / 500.0 * k, 0.01);
 	CHECK_NEAR(f.tz, 30.0 / 500.0 * k, 0.01);
 	for (float pad : f.padding) CHECK(pad == 0.0f);
-	std::printf("  DCS (id 1006, keyed): yaw %.2f pitch %.2f roll %.2f tx %.2f ty %.2f tz %.2f, checksum 0x%08X valid\n", f.yaw,
+	std::printf("  keyed game (id 1006): yaw %.2f pitch %.2f roll %.2f tx %.2f ty %.2f tz %.2f, checksum 0x%08X valid\n", f.yaw,
 	            f.pitch, f.roll, f.tx, f.ty, f.tz, f.cksum);
 	const short frame1 = f.frame;
 	getData(&f);

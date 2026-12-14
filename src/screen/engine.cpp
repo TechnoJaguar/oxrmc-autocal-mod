@@ -108,6 +108,7 @@ struct Engine::Impl {
 	// outputs
 	bool outputsRunning = false;
 	GameTable gameTable;
+	bool gameListNamed = false; // a game list was looked for (the profile's, or the user's downloaded one)
 	FreeTrackOutput ft;
 	DummyProcess dummy;
 	std::unique_ptr<VjoyBackend> ownedVjoy;
@@ -168,13 +169,24 @@ struct Engine::Impl {
 		std::string err;
 
 		if (o.freetrack || o.trackir) {
-			if (!gameTable.loaded() && !opt.appDir.empty()) gameTable.load(opt.appDir / GameTable::kFileName);
+			// No key list comes with the program. The user may name one of their own; otherwise games are served key-free.
+			// Read anew every time the outputs open: the profile's own list, else the one the user fetched.
+			{
+				gameTable.clear();
+				std::filesystem::path list = opt.userGameList;
+				if (!o.gameList.empty()) list = std::filesystem::path(std::u8string(o.gameList.begin(), o.gameList.end()));
+				std::error_code ec;
+				gameListNamed = !o.gameList.empty() || (!list.empty() && std::filesystem::exists(list, ec));
+				if (gameListNamed) gameTable.load(list);
+			}
 			ft.setGameTable(&gameTable);
 			if (ft.open(opt.ftNames, &err)) {
 				if (o.freetrack) stFt = {OutputState::Active, "shared memory " + opt.ftNames.mapping};
 				if (o.trackir) {
-					stTir = {OutputState::Active, gameTable.loaded() ? "game table loaded" : "no game table (keys are zero)"};
-					if (!opt.dryOutputs) {
+					stTir = {OutputState::Active, !gameListNamed ? "key-free (no game list)"
+					                              : gameTable.loaded() ? "your game list is loaded (" + std::to_string(gameTable.size()) + " games)"
+					                                                   : "your game list could not be read; key-free"};
+					if (o.trackirProcess && !opt.dryOutputs) {
 						std::string derr;
 						if (!dummy.start(opt.appDir / L"TrackIR.exe", &derr)) stTir.message += "; " + derr;
 					}

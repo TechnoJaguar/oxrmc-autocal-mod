@@ -91,6 +91,10 @@ private:
 	QDoubleSpinBox* boundSpin(double lo, double hi, double step, int decimals, const QString& suffix,
 	                          std::function<double&(Profile&)> ref);
 	QCheckBox* boundCheck(const QString& text, std::function<bool&(Profile&)> ref);
+	// <settings folder>\trackir-game-list.csv: a game list the user fetched from opentrack (none is shipped).
+	static std::filesystem::path userGameListPath();
+	void fetchGameList();
+	void removeGameList();
 	QComboBox* boundCombo(const std::vector<std::pair<QString, int>>& items, std::function<int(Profile&)> get,
 	                      std::function<void(Profile&, int)> set);
 	// "- value +" row with large buttons for by-eye tuning.

@@ -3,10 +3,13 @@
 This page covers the OpenXR API layer: what it is for, how to install it, the first run, daily use,
 what differs from the SteamVR driver, and what to check when something does not work.
 
-> **Status.** First release candidate. It passes its automated tests, which run the real layer
-> behind the real OpenXR loader against a simulated headset and rig. **It has not been run in a real
-> headset yet.** Treat every statement about in-headset behaviour as untested until that has
-> happened. Keep your motion software's emergency stop within reach and start with small moves.
+> **Status.** Release candidate. The engine, the calibration and the wizard are those of OVRMC
+> AutoCal, which has been run on a Bigscreen Beyond and a Shiftall MeganeX Neo (SteamVR). The OpenXR
+> layer itself has only had short runs in a headset, with SteamVR as the OpenXR runtime. **Other
+> OpenXR runtimes** (Meta Link, VDXR, PimaxXR, Varjo, Windows Mixed Reality) **have only been
+> covered by the automated tests**, which run the real layer behind the real OpenXR loader against
+> a simulated headset and rig. Keep your motion software's emergency stop within reach and start
+> with small moves.
 
 ## Which edition do I need?
 
@@ -55,7 +58,8 @@ only) or drawing into the game's picture. They are listed under [Limits](#limits
 
 ## Install
 
-1. Download `OXRMC-AutoCal-<version>.zip` and unpack the whole zip.
+1. Download `OXRMC-AutoCal-<version>.zip` from the
+   [releases](https://github.com/TechnoJaguar/oxrmc-autocal-mod/releases) and unpack the whole zip.
 2. Close every VR game.
 3. Double-click `install.bat` and answer the Windows administrator prompt with Yes. An OpenXR layer
    is registered for the whole computer, which Windows only lets an administrator do.
@@ -125,7 +129,7 @@ Files in `%LOCALAPPDATA%\OXRMC-AutoCal`:
 
 ## Limits
 
-- **Not tested in a headset.** See the status note at the top.
+- **Hardly tested in headsets, and not at all on runtimes other than SteamVR.** See the status note at the top.
 - **No physical tracker and no controller probe.** The reference is rig telemetry only. If your
   motion software publishes no telemetry, this edition cannot help yet.
 - **Nothing is drawn into the game.** There is no status panel, crosshair or marker inside a running

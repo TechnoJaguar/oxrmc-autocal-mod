@@ -14,8 +14,11 @@ out of the way.
 Requirements: Windows 10/11 (64-bit), an OpenXR runtime, motion software that publishes
 the rig position (SimHub, FlyPT Mover, Sim Racing Studio, Yaw VR, Roto VR).
 
-STATUS: first release candidate. It has passed its automated tests against a simulated
-headset and rig only. It has NOT been run in a real headset yet.
+STATUS: release candidate. Its engine, calibration and wizard are those of OVRMC AutoCal,
+which has been run on a Bigscreen Beyond and a Shiftall MeganeX Neo (SteamVR). The OpenXR
+layer itself has only had short runs in a headset, with SteamVR as the OpenXR runtime.
+Other OpenXR runtimes have only been covered by automated tests against a simulated
+headset and rig.
 
 
 INSTALL

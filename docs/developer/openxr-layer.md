@@ -149,7 +149,8 @@ marker quads (static swapchains: six colours, two labels). There is no projectio
 - The layer is in the wizard's process, loaded by the loader like in any game. The wizard still
   talks to it through `ovrmc::Client`.
 
-`XrOverlay` has run against the null runtime only. It is marked UNVERIFIED for real headsets.
+`XrOverlay` has had short runs in a headset with SteamVR as the runtime, and runs against the null
+runtime. Other runtimes are untested.
 
 ## Tests
 
@@ -178,7 +179,7 @@ Things to know when running them:
 
 | Item | Note |
 |---|---|
-| A run in a real headset | Nothing here has been seen through lenses. |
+| Runs on runtimes other than SteamVR | In a real headset it has only had short runs with SteamVR as the OpenXR runtime. |
 | Physical tracker, controller probe | Needs an action set of the layer's own, attached next to the game's (`xrSuggestInteractionProfileBindings`, `xrAttachSessionActionSets`, `xrSyncActions`). `Service` already takes such devices through `onPose`. |
 | Drawing in the game (status, marker) | Needs a swapchain of the layer's own per graphics API (D3D11, D3D12, Vulkan). |
 | `xrLocateSpaces` (OpenXR 1.1) | Not intercepted. |

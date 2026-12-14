@@ -96,7 +96,13 @@ struct AxisSettings {
 
 struct OutputSettings {
 	bool freetrack = true;
-	bool trackir = false;
+	bool trackir = false;        // the TrackIR-compatible client interface (our NPClient DLL)
+	// Some games only switch head tracking on while a process named TrackIR.exe runs. Off unless asked for.
+	bool trackirProcess = false;
+	// Games on the "enhanced" interface expect frames scrambled with a per-game key. No keys are shipped with
+	// this program; a user who needs them names a game list of their own here (opentrack's
+	// "facetracknoir supported games.csv" format, UTF-8 path). Empty: every game is served without a key.
+	std::string gameList;
 	bool vjoy = false;
 	int vjoyDevice = 1;
 	// Target vJoy axis (0..5 = X, Y, Z, RX, RY, RZ; -1 = none) for TX, TY, TZ, yaw, pitch, roll.

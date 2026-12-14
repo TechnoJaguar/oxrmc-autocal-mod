@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
@@ -24,6 +25,7 @@
 #include <QVBoxLayout>
 
 #include <windows.h>
+#include <urlmon.h>
 
 #include <cmath>
 #include <functional>
@@ -188,6 +190,7 @@ MainWindow::MainWindow(const WindowOptions& options, QWidget* parent)
 	// ---- engine
 	EngineOptions eo;
 	eo.appDir = appDir();
+	if (!options_.sandbox) eo.userGameList = userGameListPath();
 	if (options_.sandbox) {
 		const std::string suffix = std::to_string(GetCurrentProcessId());
 		eo.ftNames.mapping = "OVRMC_Sandbox_FT_SharedMem_" + suffix;
@@ -887,7 +890,7 @@ void MainWindow::refreshRegistration() {
 					.arg(std::filesystem::exists(d / name, ec) ? QStringLiteral("#5fd38a") : QStringLiteral("#f2665e"),
 		                 QString::fromLatin1(name));
 	QString text = line(QStringLiteral("FreeTrack 2.0"), cur.ftPresent, cur.ft) + QStringLiteral("<br>") +
-	               line(QStringLiteral("TrackIR (NPClient)"), cur.npPresent, cur.np) +
+	               line(QStringLiteral("TrackIR-compatible (NPClient)"), cur.npPresent, cur.np) +
 	               QStringLiteral("<br><span style='color:#9aa6b5'>Client files in %1: </span>%2")
 	                   .arg(QString::fromStdString(dir).toHtmlEscaped(), dlls.join(QStringLiteral(", ")));
 	if (options_.sandbox) text += QStringLiteral("<br><span style='color:#9aa6b5'>(review mode: the registry is only read)</span>");
@@ -926,4 +929,67 @@ void MainWindow::applyHotkeys() {
 
 void MainWindow::startTestSignal(const TestSignal& signal) { engine_->startTest(signal); }
 
+// ---------------------------------------------------------------- game list (per-game keys)
+
+std::filesystem::path MainWindow::userGameListPath() {
+	const std::filesystem::path dir = configDirectory();
+	return dir.empty() ? dir : dir / L"trackir-game-list.csv";
+}
+
+// No per-game keys are shipped with this program. On the user's request, and after saying what it is and where it
+// comes from, the list the opentrack project publishes is downloaded into the user's own settings folder.
+void MainWindow::fetchGameList() {
+	static const wchar_t kUrl[] = L"https://raw.githubusercontent.com/opentrack/opentrack/master/settings/facetracknoir%20supported%20games.csv";
+	QMessageBox ask(this);
+	ask.setWindowTitle(QStringLiteral("Game list"));
+	ask.setIcon(QMessageBox::Question);
+	ask.setText(QStringLiteral("Download the game list from the opentrack project?"));
+	ask.setInformativeText(QStringLiteral(
+		"Some games expect head-tracking data to be scrambled with a key of their own. This program ships no such keys.\n\n"
+		"The opentrack project publishes a list of them. If you continue, that file is downloaded from opentrack's "
+		"repository on GitHub\n(github.com/opentrack/opentrack, settings/facetracknoir supported games.csv)\n"
+		"into your settings folder and used from then on. It is their file, under their terms; you can remove it here "
+		"at any time.\n\nMost games do not need it."));
+	QPushButton* yes = ask.addButton(QStringLiteral("Download"), QMessageBox::AcceptRole);
+	ask.addButton(QMessageBox::Cancel);
+	ask.exec();
+	if (ask.clickedButton() != yes) return;
+
+	const std::filesystem::path target = userGameListPath();
+	if (target.empty()) return;
+	std::filesystem::path partial = target;
+	partial += L".download";
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	const HRESULT hr = URLDownloadToFileW(nullptr, kUrl, partial.c_str(), 0, nullptr);
+	QApplication::restoreOverrideCursor();
+	GameTable check;
+	std::error_code ec;
+	if (FAILED(hr) || !check.load(partial) || check.size() < 100) {
+		std::filesystem::remove(partial, ec);
+		QMessageBox::warning(this, QStringLiteral("Game list"),
+		                     QStringLiteral("The game list could not be downloaded (or is not what was expected). Nothing was changed.\n\n"
+		                                    "You can also copy the file yourself to\n%1").arg(QString::fromStdWString(target.wstring())));
+		return;
+	}
+	std::filesystem::remove(target, ec);
+	std::filesystem::rename(partial, target, ec);
+	if (ec) {
+		QMessageBox::warning(this, QStringLiteral("Game list"), QStringLiteral("The downloaded file could not be stored."));
+		return;
+	}
+	if (engine_ && engine_->outputsRunning()) { // read it now
+		engine_->stopOutputs();
+		engine_->startOutputs();
+	}
+	QMessageBox::information(this, QStringLiteral("Game list"), QStringLiteral("Game list downloaded from opentrack (%1 games).").arg(check.size()));
+}
+
+void MainWindow::removeGameList() {
+	std::error_code ec;
+	std::filesystem::remove(userGameListPath(), ec);
+	if (engine_ && engine_->outputsRunning()) {
+		engine_->stopOutputs();
+		engine_->startOutputs();
+	}
+}
 } // namespace ovrmc::screen::ui
