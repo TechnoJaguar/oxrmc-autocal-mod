@@ -39,6 +39,18 @@ A healthy `driver.log` begins like this:
 | It is running but behind you | Desktop window is there | Look around, or wait: after 2 s of not looking at it the panel is placed in front of you. Use "Re-centre panel". |
 | Another instance is running | Starting it prints "ovrmc-wizard is already running" | Use the dashboard tab, or start with `--force` to make the running instance show the setup. |
 
+## "Room setup changed since the pivot was locked"
+
+A locked pivot (reference pose) is a fixed place in your room. The driver stores which room setup it was locked in
+(`[tracker] room_setup`: SteamVR's tracking universe and standing origin). When SteamVR's room setup has been redone,
+or the headset now tracks in another universe, the driver says so at the next start, sets the "room changed" status
+and does not switch compensation on by itself, because the pivot may now sit somewhere else in the room.
+
+| What to do | How |
+|---|---|
+| Check the pivot | Show the pivot marker (dashboard tab, or `[startup] show_marker = 1`). If the arrows still sit at the rig's pivot, lock the reference pose again (`CTRL+SHIFT+HOME`); that also stores the new room setup. |
+| The pivot moved | Run setup again (dashboard tab → "Run setup again"), or re-centre and lock. |
+
 ## "Driver not running"
 
 Shown by `ovrmc-ctl`, the desktop app ("Driver not running — start SteamVR") and the wizard
