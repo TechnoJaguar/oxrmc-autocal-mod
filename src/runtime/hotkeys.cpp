@@ -174,6 +174,12 @@ struct Hotkeys::Impl {
 	std::vector<uint8_t> watched; // every distinct virtual key we need, sampled once per poll
 	bool state[256] = {};
 	bool primed = false;
+	// What the bindings were built from. The driver re-applies its settings on every value a client changes;
+	// rebuilding then would forget which keys are down and swallow a press made in that moment.
+	bool configured = false;
+	std::map<Action, std::string> shortcuts;
+	std::string fastModifier;
+	std::vector<std::string> errors;
 
 	void watch(int vk) {
 		for (const uint8_t w : watched)
@@ -188,6 +194,27 @@ Hotkeys::~Hotkeys() = default;
 void Hotkeys::configure(const Settings& settings, std::vector<std::string>* errors) {
 	try {
 		Impl& d = *impl_;
+		if (d.configured && d.shortcuts == settings.shortcuts && d.fastModifier == settings.fastModifier) {
+			if (errors) errors->insert(errors->end(), d.errors.begin(), d.errors.end());
+			return;
+		}
+		d.configured = false;
+		d.shortcuts = settings.shortcuts;
+		d.fastModifier = settings.fastModifier;
+		d.errors.clear();
+		std::vector<std::string> found;
+		std::vector<std::string>* const out = errors;
+		errors = &found;
+		struct Publish { // on every way out: remember the messages and hand them to the caller
+			Impl& d; std::vector<std::string>& found; std::vector<std::string>* out;
+			~Publish() {
+				try {
+					d.errors = found;
+					if (out) out->insert(out->end(), found.begin(), found.end());
+				} catch (...) {
+				}
+			}
+		} publish{d, found, out};
 		d.bindings.clear();
 		d.watched.clear();
 		d.fastCount = 0;

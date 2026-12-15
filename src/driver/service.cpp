@@ -1,5 +1,6 @@
 #include "service.h"
 
+#include <locale.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -631,6 +632,7 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 		break;
 	case AutocalCommand::Cancel:
 		autocalState_ = AutocalState::Idle;
+		std::vector<AutocalSample>().swap(autocalRecording_); // up to 13 MB, not needed again
 		note("Automatic calibration cancelled");
 		break;
 	case AutocalCommand::Solve:
@@ -680,6 +682,14 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 		delayLine_.clear();
 		engine_.setActive(false);
 		engine_.configure(settings_);
+		// The engine still holds a sample scaled with the old gains, and with a positive latency the next one is
+		// only due after that delay: give it the current telemetry with the new gains before it is switched on.
+		if (virtualTracker_ && virtualConnected_) {
+			Dof dof = rawDof_;
+			for (size_t i = 0; i < dof.size(); ++i) dof[i] *= t.gain[i];
+			lastDof_ = dof;
+			engine_.updateVirtual(dof, secondsNow());
+		}
 		const bool calibrated = engine_.calibrate() == CalibrationResult::Ok;
 		t.loadRefPoseFromFile = lockReference;
 		engine_.configure(settings_);
@@ -690,6 +700,7 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 			break;
 		}
 		autocalState_ = AutocalState::Applied;
+		std::vector<AutocalSample>().swap(autocalRecording_);
 		verify_ = Verify{};
 		setActive(true, " (automatic calibration applied)");
 		if (!saved) note("Calibration applied but saving failed: %s", error.c_str());
@@ -756,10 +767,12 @@ void Service::finishAutocalRecording(bool saveRecording) {
 		wchar_t name[64];
 		swprintf_s(name, L"recording_%04d%02d%02d_%02d%02d%02d.csv", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 		if (FILE* f = _wfopen((dir / name).c_str(), L"w")) {
-			fprintf(f, "# tracker_type=%u constant_pitch=%.6f\n", static_cast<unsigned>(settings_.tracker.type), settings_.tracker.constantPitch);
+			// Always "." as the decimal separator, whatever locale another driver gave the host process.
+			static const _locale_t kCLocale = _create_locale(LC_ALL, "C");
+			_fprintf_l(f, "# tracker_type=%u constant_pitch=%.6f\n", kCLocale, static_cast<unsigned>(settings_.tracker.type), settings_.tracker.constantPitch);
 			fprintf(f, "time,sway,surge,heave,yaw,roll,pitch,hmd_x,hmd_y,hmd_z,hmd_qw,hmd_qx,hmd_qy,hmd_qz\n");
 			for (const AutocalSample& s : rec)
-				fprintf(f, "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.9f,%.9f,%.9f,%.9f\n", s.time - rec.front().time, s.rig[0],
+				_fprintf_l(f, "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.9f,%.9f,%.9f,%.9f\n", kCLocale, s.time - rec.front().time, s.rig[0],
 				        s.rig[1], s.rig[2], s.rig[3], s.rig[4], s.rig[5], s.hmd.p.x, s.hmd.p.y, s.hmd.p.z, s.hmd.q.w, s.hmd.q.x, s.hmd.q.y,
 				        s.hmd.q.z);
 			fclose(f);
@@ -840,7 +853,7 @@ void Service::tickAutocal(double now) {
 	autocalLastSample_ = now;
 	Pose hmd;
 	if (autocalState_ == AutocalState::Capturing) {
-		if (!virtualConnected_ && !virtualTracker_) return;
+		if (!virtualTracker_ || !virtualConnected_) return; // no telemetry right now: the last values are stale
 		AutocalSample sample;
 		sample.time = now;
 		sample.rig = rawDof_;

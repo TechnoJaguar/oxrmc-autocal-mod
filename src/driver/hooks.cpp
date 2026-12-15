@@ -168,9 +168,13 @@ bool installHooks(vr::IVRDriverContext* context, PoseHandler handler) {
 bool removeHooks() {
 	// Stop late hookHost() calls first; they hold an in-flight count while waiting for g_mutex.
 	if (!g_initialized.exchange(false)) return true;
-	std::lock_guard lock(g_mutex);
-	g_handler.store(nullptr);
-	MH_DisableHook(MH_ALL_HOOKS);
+	{
+		std::lock_guard lock(g_mutex);
+		g_handler.store(nullptr);
+		MH_DisableHook(MH_ALL_HOOKS);
+	}
+	// Wait without the lock: a late hookHost() call counts as in flight while it waits for g_mutex, and
+	// could never finish if we kept holding it.
 	Sleep(20); // lets threads that entered a detour just before the unpatch reach the in-flight count
 	// MinHook moves threads out of the patched prologue, but a thread may still be inside one of
 	// our detour bodies. Give it time to leave before the DLL can be unloaded.
@@ -179,6 +183,7 @@ bool removeHooks() {
 		LOG_WARN("Detour still in flight at shutdown; leaving MinHook initialised");
 		return false; // keep trampolines alive rather than risk a crash
 	}
+	std::lock_guard lock(g_mutex);
 	MH_Uninitialize();
 	g_slotCount = 0;
 	for (auto& slot : g_slots) slot.target = nullptr;

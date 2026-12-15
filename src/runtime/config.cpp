@@ -267,15 +267,12 @@ Table buildTable() {
 	t.add("tracker", "telemetry_latency_ms",
 	      "virtual tracker: milliseconds the real rig lags behind the telemetry (negative: telemetry lags the rig), -250..250",
 	      [](const Settings& s) {
-		      char buf[32];
-		      snprintf(buf, sizeof(buf), "%.1f", s.tracker.latency * 1000.0);
-		      return std::string(buf);
+		      // tenths of a millisecond, written without the C locale (the host process may have changed it)
+		      return formatDouble(std::round(s.tracker.latency * 10000.0) / 10.0);
 	      },
 	      [](Settings& s, std::string_view v) {
-		      const std::string text(trimView(v));
-		      char* end = nullptr;
-		      const double ms = std::strtod(text.c_str(), &end);
-		      if (end == text.c_str() || !std::isfinite(ms)) return false;
+		      double ms = 0;
+		      if (!parseDouble(v, ms)) return false;
 		      s.tracker.latency = (ms < -250.0 ? -250.0 : (ms > 250.0 ? 250.0 : ms)) / 1000.0;
 		      return true;
 	      });
