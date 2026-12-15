@@ -168,7 +168,13 @@ void WizardCore::requestClose() {
 void WizardCore::quit() { close(summary_.finished || opt_.dashboard ? 0 : 1); }
 
 void WizardCore::startSetup() {
-	if (page_ == Page::Home) go(Page::Welcome);
+	if (page_ != Page::Home) return;
+	// A second run in the same session starts clean (the dashboard companion lives as long as SteamVR).
+	refinements_ = 0;
+	autoRetries_ = 0;
+	verifySkipped_ = false;
+	verifyNote_.clear();
+	go(Page::Welcome);
 }
 
 // Dashboard mode: leave the wizard flow without leaving the process.
@@ -776,6 +782,13 @@ void WizardCore::tickRecording() {
 			stopMotion();
 			link_.sendAutocal(AutocalCommand::Solve);
 			setPhase(2);
+		} else if (usingSender() && inPhase() > opt_.senderWarmupSeconds + opt_.recordOneSeconds + 20.0) {
+			// Everything above counts recorded seconds. If the driver stops recording (headset or probe no longer
+			// tracked, telemetry gone) that clock stands still - and the wizard must not keep moving the rig.
+			link_.sendAutocal(AutocalCommand::Cancel);
+			problem("The recording did not get enough usable data in time, so the test moves were stopped. Check that "
+			        "the headset (or the controller on the rig) stays tracked and that the motion software is running.",
+			        Page::Motion);
 		}
 		return;
 	}
@@ -838,7 +851,9 @@ void WizardCore::trackLiveEstimate() {
 
 void WizardCore::tickApply() {
 	if (phase_ != 1) return;
-	if (autocalState() == AutocalState::Applied && flag(kStatusActive)) {
+	// Applied but not active after a moment (a telemetry gap at that instant): the calibration is in and saved,
+	// and the verification step switches compensation on again by itself.
+	if (autocalState() == AutocalState::Applied && (flag(kStatusActive) || inPhase() > 2.0)) {
 		autoActivate_ = lock_; // sensible default for the finish page: only a fixed pivot is safe to activate unattended
 		go(Page::Verify);
 	} else if (inPhase() > 4.0) {
