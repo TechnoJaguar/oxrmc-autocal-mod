@@ -233,6 +233,7 @@ differs from the correct one, set it in the game or compensate with the axis fac
 
 | Field | Meaning |
 |---|---|
+| Your screen | Optional: search the top rated monitors and TVs (the [Monitor Planner](https://monitorplanner.simmsp.com/)'s list: bezel and curve measured by RTINGS, sizes from the makers) and pick yours, then its size. Fills in screen width and height, bezel gap and curve radius; a curved monitor turns one flat screen into one curved screen. Change any of those values and the pick clears. |
 | Screens | One flat screen, triple screens, or one curved screen. |
 | Screen width | Visible picture width. Triple: of one screen. Curved: measured straight from edge to edge. |
 | Screen height | Visible picture height. Needed when the game's FOV is vertical. |
