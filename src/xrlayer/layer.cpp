@@ -68,6 +68,7 @@ struct Next {
 	PFN_xrBeginSession beginSession = nullptr;
 	PFN_xrEndSession endSession = nullptr;
 	PFN_xrEnumerateReferenceSpaces enumerateReferenceSpaces = nullptr;
+	PFN_xrGetReferenceSpaceBoundsRect getReferenceSpaceBoundsRect = nullptr;
 	PFN_xrCreateReferenceSpace createReferenceSpace = nullptr;
 	PFN_xrCreateActionSpace createActionSpace = nullptr;
 	PFN_xrDestroySpace destroySpace = nullptr;
@@ -96,6 +97,7 @@ struct State {
 	Next next;
 	bool timeExtension = false;
 	std::string runtimeName;
+	std::string roomSetup; // see roomSetupOf(); written before the service starts
 	std::string appName;
 	std::unordered_map<XrInstance, PFN_xrGetInstanceProcAddr> otherInstances; // passed through, no hooks
 	double secondsPerTick = 0;
@@ -284,6 +286,25 @@ bool sampleHmd(Kinematics& out) {
 	return true;
 }
 
+// Text that changes when the user redoes room setup, so that a reference pose locked in the old room is not
+// trusted blindly. Only STAGE is tied to the room: its play area size, and on SteamVR the room setup SteamVR
+// itself stores (universe and standing origin). LOCAL moves with every re-centre and says nothing.
+std::string roomSetupOf(XrSession session) {
+	if (g.baseType != XR_REFERENCE_SPACE_TYPE_STAGE) return {};
+	std::string text = "stage";
+	XrExtent2Df bounds{};
+	if (g.next.getReferenceSpaceBoundsRect &&
+	    g.next.getReferenceSpaceBoundsRect(session, XR_REFERENCE_SPACE_TYPE_STAGE, &bounds) == XR_SUCCESS && bounds.width > 0 &&
+	    bounds.height > 0)
+		text += ":" + std::to_string(static_cast<int>(bounds.width * 100.0f + 0.5f)) + "x" +
+		        std::to_string(static_cast<int>(bounds.height * 100.0f + 0.5f));
+	if (g.runtimeName.find("SteamVR") != std::string::npos) {
+		const std::string steam = roomSetupFingerprint(0);
+		if (!steam.empty()) text += "|" + steam;
+	}
+	return text == "stage" ? std::string() : text;
+}
+
 void startService(XrSession session, XrSystemId systemId) {
 	// Our own spaces, created below the layer: what they report is never compensated.
 	XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -329,9 +350,12 @@ void startService(XrSession session, XrSystemId systemId) {
 		return;
 	}
 
+	g.roomSetup = roomSetupOf(session);
+	LOG_INFO("Room setup: %s", g.roomSetup.empty() ? "(not known to this runtime)" : g.roomSetup.c_str());
 	auto service = std::make_unique<Service>();
 	Service::XrBackend backend;
 	backend.sampleHmd = &sampleHmd;
+	backend.roomSetup = [] { return g.roomSetup; };
 	service->setXrBackend(std::move(backend));
 	const bool enabled = service->loadSettings();
 	service->addDevice(0, 1 /* vr::TrackedDeviceClass_HMD */, systemName);
@@ -732,6 +756,7 @@ const HookEntry kHooks[] = {
 	OXRMC_NEXT(GetInstanceProperties, getInstanceProperties, false),
 	OXRMC_NEXT(GetSystemProperties, getSystemProperties, false),
 	OXRMC_NEXT(EnumerateReferenceSpaces, enumerateReferenceSpaces, false),
+	OXRMC_NEXT(GetReferenceSpaceBoundsRect, getReferenceSpaceBoundsRect, false),
 	OXRMC_NEXT(ConvertWin32PerformanceCounterToTimeKHR, qpcToTime, false),
 	OXRMC_NEXT(ConvertTimeToWin32PerformanceCounterKHR, timeToQpc, false),
 };

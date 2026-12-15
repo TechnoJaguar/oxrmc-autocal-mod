@@ -23,6 +23,7 @@ add_library(oxrmc_layer SHARED
 	../runtime/sound.cpp
 	../runtime/recorder.cpp
 	../runtime/control_server.cpp
+	../runtime/room.cpp
 	../shared/shared.cpp)
 set_target_properties(oxrmc_layer PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_include_directories(oxrmc_layer PRIVATE "${OPENVR_INCLUDE}" "${OPENXR_INCLUDE_DIR}" "${CMAKE_SOURCE_DIR}/src")

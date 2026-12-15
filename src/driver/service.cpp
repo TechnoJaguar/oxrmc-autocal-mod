@@ -969,6 +969,7 @@ void Service::tickWizardLaunch(double now) {
 
 // The room setup right now. SteamVR driver: of the headset's tracking universe.
 std::string Service::currentRoomSetup() {
+	if (xrMode_) return xr_.roomSetup ? xr_.roomSetup() : std::string(); // no vrserver in the game's process
 	uint64_t universe = 0;
 	try {
 		const uint32_t hmd = hmdId_.load();

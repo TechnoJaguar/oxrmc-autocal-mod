@@ -47,6 +47,8 @@ public:
 	struct XrBackend {
 		// Raw (uncompensated) headset pose valid now, in the layer's tracking space. False if unavailable.
 		std::function<bool(Kinematics&)> sampleHmd;
+		// What the room setup looks like to this runtime (text that changes when it is redone); empty if unknown.
+		std::function<std::string()> roomSetup;
 	};
 	// Call before loadSettings() / start(). Switches the SteamVR-only parts (wizard launch, marker device) off.
 	void setXrBackend(XrBackend backend);
