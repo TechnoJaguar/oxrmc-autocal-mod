@@ -350,18 +350,25 @@ void startInstall(QWidget* window, const Release& rel) {
 		};
 		// Windows' own tar (bsdtar, Windows 10 1803 and later) unpacks zips; PowerShell's Expand-Archive is the fallback
 		// (its progress bar has to be off: without a console window it fails).
+		// Always into an empty folder, and only a tool that reported success counts: an install.bat left by an
+		// earlier or half-finished unpack must never be run. The tools are started from System32 by full path.
+		QDir(unpackDir).removeRecursively();
 		QDir().mkpath(unpackDir);
 		const QString zipN = QDir::toNativeSeparators(zipPath), dirN = QDir::toNativeSeparators(unpackDir);
+		wchar_t sysBuf[MAX_PATH] = {};
+		const UINT sysLen = GetSystemDirectoryW(sysBuf, MAX_PATH);
+		const QString sys = sysLen > 0 && sysLen < MAX_PATH ? QString::fromWCharArray(sysBuf, static_cast<int>(sysLen)) + QLatin1Char('\\') : QString();
 		QString installBat;
-		if (runHidden(QStringLiteral("tar.exe -xf \"%1\" -C \"%2\"").arg(zipN, dirN), QFileInfo(zipPath).absolutePath(), 5 * 60 * 1000))
+		if (runHidden(QStringLiteral("\"%3tar.exe\" -xf \"%1\" -C \"%2\"").arg(zipN, dirN, sys), QFileInfo(zipPath).absolutePath(), 5 * 60 * 1000))
 			installBat = findInstaller();
 		if (installBat.isEmpty()) {
+			QDir(unpackDir).removeRecursively();
+			QDir().mkpath(unpackDir);
 			auto q = [](QString p) { return p.replace(QStringLiteral("'"), QStringLiteral("''")); };
-			const QString ps = QStringLiteral("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+			const QString ps = QStringLiteral("\"%3WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
 			                                  "\"$ProgressPreference='SilentlyContinue'; Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force\"")
-			                       .arg(q(zipN), q(dirN));
-			runHidden(ps, QFileInfo(zipPath).absolutePath(), 5 * 60 * 1000);
-			installBat = findInstaller();
+			                       .arg(q(zipN), q(dirN), sys);
+			if (runHidden(ps, QFileInfo(zipPath).absolutePath(), 5 * 60 * 1000)) installBat = findInstaller();
 		}
 		if (installBat.isEmpty()) return fail(QStringLiteral("the zip could not be unpacked, or it has no install.bat"));
 		if (*cancel) return fail(QStringLiteral("cancelled"));
