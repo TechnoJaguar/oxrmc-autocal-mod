@@ -242,6 +242,8 @@ void FreeTrackOutput::close() {
 	if (s.mutex) CloseHandle(s.mutex);
 	s.mapping = nullptr;
 	s.mutex = nullptr;
+	gameId_ = -1; // nothing is connected through a closed interface
+	gameName_.clear();
 }
 
 // ---------- registration ----------

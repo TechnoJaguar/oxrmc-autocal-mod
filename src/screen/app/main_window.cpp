@@ -9,6 +9,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -175,7 +177,13 @@ MainWindow::MainWindow(const WindowOptions& options, QWidget* parent)
 		settings_.activeProfile = settings_.profiles.front().name;
 	} else {
 		std::string err;
-		loadScreenSettings(settings_, screenConfigPath(), &err);
+		if (!loadScreenSettings(settings_, screenConfigPath(), &err)) {
+			// The file is there but could not be read (locked by a sync or antivirus tool, say). Saving now would
+			// replace the user's profiles with the starter ones.
+			saveBlocked_ = true;
+			saveError_ = QStringLiteral("Settings could not be read (%1). Nothing is saved this session; close and "
+			                            "start again.").arg(QString::fromStdString(err));
+		}
 	}
 	if (!options_.profile.isEmpty() && settings_.find(options_.profile.toStdString()))
 		settings_.activeProfile = options_.profile.toStdString();
@@ -349,7 +357,28 @@ std::filesystem::path MainWindow::appDir() const {
 int MainWindow::pageCount() const { return stack_->count(); }
 QString MainWindow::pageName(int index) const { return pageNames_[static_cast<size_t>(index)]; }
 
+// A short fade when a page or step comes in. Off in the sandbox (screenshots, self-test) and when Windows'
+// "animation effects" setting is off.
+void MainWindow::fadeIn(QWidget* w) {
+	if (options_.sandbox || !w || !isVisible()) return;
+	BOOL animations = TRUE;
+	if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && !animations) return;
+	auto* effect = new QGraphicsOpacityEffect(w);
+	w->setGraphicsEffect(effect);
+	auto* a = new QPropertyAnimation(effect, "opacity", effect);
+	a->setDuration(170);
+	a->setStartValue(0.0);
+	a->setEndValue(1.0);
+	a->setEasingCurve(QEasingCurve::OutCubic);
+	// The effect goes away afterwards: a page drawn through one is slower and its text less sharp.
+	connect(a, &QPropertyAnimation::finished, w, [w, effect] {
+		if (w->graphicsEffect() == effect) w->setGraphicsEffect(nullptr);
+	});
+	a->start();
+}
+
 void MainWindow::showPage(int index) {
+	if (stack_->currentIndex() != index) fadeIn(stack_->widget(index));
 	stack_->setCurrentIndex(index);
 	for (size_t i = 0; i < nav_.size(); ++i) nav_[i]->setChecked(static_cast<int>(i) == index);
 	refreshRegistration();
@@ -694,26 +723,33 @@ void MainWindow::newProfile(bool duplicate) {
 
 void MainWindow::renameProfile() {
 	bool ok = false;
+	const std::string oldName = prof().name;
 	QString name = QInputDialog::getText(this, QStringLiteral("Rename profile"), QStringLiteral("Profile name:"),
 	                                     QLineEdit::Normal, QString::fromStdString(prof().name), &ok);
 	name = name.trimmed().remove(QLatin1Char('[')).remove(QLatin1Char(']'));
 	if (!ok || name.isEmpty() || settings_.find(name.toStdString())) return;
-	switcher_.renamed(prof().name, name.toStdString());
-	prof().name = name.toStdString();
-	settings_.activeProfile = name.toStdString();
+	// The dialog ran its own event loop: a game starting meanwhile may have switched the profile.
+	Profile* const target = settings_.find(oldName);
+	if (!target) return;
+	const bool wasActive = settings_.activeProfile == oldName;
+	switcher_.renamed(oldName, name.toStdString());
+	target->name = name.toStdString();
+	if (wasActive) settings_.activeProfile = name.toStdString();
 	refreshProfileList();
 	scheduleSave();
 }
 
 void MainWindow::deleteProfile() {
 	if (settings_.profiles.size() <= 1) return;
+	const std::string name = settings_.activeProfile; // before the dialog: a game may switch profiles while it is open
 	if (QMessageBox::question(this, windowTitle(),
 	                          QStringLiteral("Delete the profile \"%1\"?").arg(QString::fromStdString(prof().name))) !=
 	    QMessageBox::Yes)
 		return;
-	const std::string name = settings_.activeProfile;
+	if (settings_.profiles.size() <= 1 || !settings_.find(name)) return;
+	const bool wasActive = settings_.activeProfile == name;
 	std::erase_if(settings_.profiles, [&](const Profile& p) { return p.name == name; });
-	settings_.activeProfile = settings_.profiles.front().name;
+	if (wasActive) settings_.activeProfile = settings_.profiles.front().name;
 	refreshProfileList();
 	selectProfile(QString::fromStdString(settings_.activeProfile));
 }
@@ -724,14 +760,15 @@ void MainWindow::scheduleSave() {
 }
 
 void MainWindow::saveNow() {
-	if (options_.sandbox) return;
+	if (options_.sandbox || saveBlocked_) return;
 	std::string err;
 	// While a game profile is selected automatically, the file keeps the profile to return to, so the
 	// next start does not begin on a game's profile.
 	AppSettings toSave = settings_;
 	if (switcher_.automatic() && toSave.find(switcher_.returnTo())) toSave.activeProfile = switcher_.returnTo();
-	if (!saveScreenSettings(toSave, screenConfigPath(), &err) && sidebarStatus_)
-		sidebarStatus_->setText(QStringLiteral("Could not save settings: ") + QString::fromStdString(err));
+	// Kept until a save works: the live status line would replace it within a moment.
+	saveError_ = saveScreenSettings(toSave, screenConfigPath(), &err)
+	                 ? QString() : QStringLiteral("Could not save settings: ") + QString::fromStdString(err);
 }
 
 // ---------- per-game profiles ----------
@@ -781,7 +818,10 @@ void MainWindow::refreshLive() {
 	if (!engine_) return;
 	const EngineSnapshot s = engine_->snapshot();
 	++liveCounter_;
-	for (const auto& f : live_) f(s);
+	// Hidden in the tray or minimised: nobody sees the pages, so leave them alone (30 times a second otherwise).
+	const bool unseen = !options_.sandbox && (isHidden() || isMinimized());
+	if (!unseen)
+		for (const auto& f : live_) f(s);
 
 	// sidebar summary
 	int errors = 0, active = 0;
@@ -806,7 +846,11 @@ void MainWindow::refreshLive() {
 		text = QStringLiteral("Running");
 		light = Light::Ok;
 	}
-	if (saveTimer_ && !saveTimer_->isActive()) sidebarStatus_->setText(text);
+	if (!saveError_.isEmpty()) {
+		text = saveError_;
+		light = Light::Bad;
+	}
+	if (sidebarStatus_->text() != text) sidebarStatus_->setText(text);
 	sidebarLight_->setState(light);
 	if (startButton_) {
 		const bool running = s.outputsRunning;

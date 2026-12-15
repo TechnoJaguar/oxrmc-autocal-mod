@@ -92,8 +92,11 @@ Spline::Spline(std::vector<SplinePoint> points, int clampX, int clampY) : data_(
 }
 
 void Spline::set(std::vector<SplinePoint> points, int clampX, int clampY) {
+	std::stable_sort(points.begin(), points.end(), sortFn);
+	// Every edit in the app re-applies the whole profile: 12 curves of 16384 buckets each, on the engine's
+	// lock. A curve that did not change keeps its table.
+	if (points == points_ && clampX == clampX_ && clampY == clampY_) return;
 	points_ = std::move(points);
-	std::stable_sort(points_.begin(), points_.end(), sortFn);
 	clampX_ = clampX;
 	clampY_ = clampY;
 	updateInterpData();

@@ -81,6 +81,8 @@ private:
 	// ---- layout helpers
 	QWidget* makePage(const QString& eyebrow, const QString& title, const QString& intro, QVBoxLayout** body);
 	QFrame* makeCard(const QString& title, QVBoxLayout** body, const QString& subtitle = {});
+	QWidget* buildGuide();
+	void fadeIn(QWidget* w);
 	QLabel* mutedLabel(const QString& text);
 	void addRow(QGridLayout* grid, int row, const QString& label, QWidget* field, const QString& hint = {});
 
@@ -132,6 +134,8 @@ private:
 	ClientRegistration registration_;
 	std::unique_ptr<VjoyBackend> vjoyProbe_; // status queries only
 	bool shutDown_ = false;
+	bool saveBlocked_ = false; // the settings file exists but could not be read: never overwrite it
+	QString saveError_;        // shown in the sidebar until a save succeeds
 	bool loading_ = false;
 	int axis_ = 3;       // axis shown on the Axes page (yaw)
 	bool editAlt_ = false;

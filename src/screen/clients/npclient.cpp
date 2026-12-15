@@ -194,6 +194,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 	if (reason == DLL_PROCESS_ATTACH) {
 		DisableThreadLibraryCalls(instance);
 	} else if (reason == DLL_PROCESS_DETACH) {
+		// The game is closing: take its id back, or the tracker keeps reporting it as connected (and keeps its
+		// profile selected) until another game registers.
+		if (g.registered && g.link.heap) g.link.heap->GameID = 0;
 		g.link.detach();
 	}
 	return TRUE;
