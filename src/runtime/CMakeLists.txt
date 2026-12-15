@@ -4,6 +4,7 @@ add_library(ovrmc_runtime STATIC
 	sound.cpp
 	recorder.cpp
 	control_server.cpp
+	room.cpp
 	runtime.h
 	runtime_internal.h
 )

@@ -178,6 +178,12 @@ private:
 	// service-thread state
 	uint32_t refId_ = vr::k_unTrackedDeviceIndexInvalid;
 	bool autoActivateDone_ = false;
+	// Room setup redone since the reference pose was locked (see runtime.h, roomSetupFingerprint).
+	bool roomChecked_ = false, roomChanged_ = false;
+	std::string roomNow_;
+	std::string currentRoomSetup();
+	void checkRoomSetup(double now);
+	void stampRoomSetup();
 	int autoActivateRetries_ = 0;
 	double lastSlowTick_ = 0;
 	int lastCountdown_ = -1;

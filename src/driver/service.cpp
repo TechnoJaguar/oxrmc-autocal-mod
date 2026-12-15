@@ -476,6 +476,7 @@ void Service::handleAction(Action action, bool fast) {
 		}
 		settings_.tracker.savedRef = engine_.referencePose();
 		settings_.tracker.loadRefPoseFromFile = true;
+		stampRoomSetup();
 		engine_.configure(settings_);
 		if (saveConfig(settings_, &error)) say(Sound::Saved, "Reference pose locked and saved");
 		else say(Sound::Error, "Reference pose locked but saving failed: %s", error.c_str());
@@ -692,6 +693,7 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 		}
 		const bool calibrated = engine_.calibrate() == CalibrationResult::Ok;
 		t.loadRefPoseFromFile = lockReference;
+		stampRoomSetup(); // the solved pose belongs to the room as it is now
 		engine_.configure(settings_);
 		std::string error;
 		const bool saved = saveConfig(settings_, &error);
@@ -965,10 +967,65 @@ void Service::tickWizardLaunch(double now) {
 
 // ---------------------------------------------------------------- periodic work
 
+// The room setup right now. SteamVR driver: of the headset's tracking universe.
+std::string Service::currentRoomSetup() {
+	uint64_t universe = 0;
+	try {
+		const uint32_t hmd = hmdId_.load();
+		if (hmd != vr::k_unTrackedDeviceIndexInvalid && vr::VRProperties()) {
+			vr::ETrackedPropertyError error = vr::TrackedProp_Success;
+			const uint64_t id = vr::VRProperties()->GetUint64Property(vr::VRProperties()->TrackedDeviceToPropertyContainer(hmd),
+			                                                          vr::Prop_CurrentUniverseId_Uint64, &error);
+			if (error == vr::TrackedProp_Success) universe = id;
+		}
+	} catch (...) {
+	}
+	return roomSetupFingerprint(universe);
+}
+
+// Once per start, when the headset is there: is this still the room the locked reference pose was saved in?
+void Service::checkRoomSetup(double now) {
+	if (roomChecked_) return;
+	const double seen = hmdFirstSeen_.load();
+	if (seen == 0 || now - seen < 2.0) return; // the headset reports its universe a moment after it appears
+	roomChecked_ = true;
+	roomNow_ = currentRoomSetup();
+	TrackerSettings& t = settings_.tracker;
+	if (roomNow_.empty()) return; // no room setup known: nothing to compare
+	if (!t.loadRefPoseFromFile) return; // nothing locked: every start calibrates afresh
+	if (t.roomSetup.empty()) {
+		// Locked by an earlier version: remember the room from now on.
+		t.roomSetup = roomNow_;
+		std::string error;
+		if (!saveConfig(settings_, &error)) LOG_WARN("Room setup could not be noted: %s", error.c_str());
+		return;
+	}
+	if (t.roomSetup == roomNow_) return;
+	roomChanged_ = true;
+	LOG_WARN("Room setup changed since the reference pose was locked (%s -> %s)", t.roomSetup.c_str(), roomNow_.c_str());
+	say(Sound::Error, "Room setup changed since the pivot was locked: check it (pivot marker) or run setup again");
+}
+
+// The locked reference pose now belongs to the room as it is.
+void Service::stampRoomSetup() {
+	const std::string now = currentRoomSetup();
+	if (!now.empty()) settings_.tracker.roomSetup = roomNow_ = now;
+	roomChanged_ = false;
+}
+
 void Service::tickAutoActivate(double now) {
+	checkRoomSetup(now);
 	if (!settings_.general.autoActivate || autoActivateDone_) return;
 	const double seen = hmdFirstSeen_.load();
 	if (seen == 0) return;
+	if (!roomChecked_) return;
+	if (roomChanged_) {
+		// The locked pivot may sit somewhere else in the room now: switching on unattended would move the view
+		// around the wrong point. Leave it to the user.
+		autoActivateDone_ = true;
+		note("Not switched on automatically: room setup changed since the pivot was locked. Check it or run setup again");
+		return;
+	}
 	if (engine_.active()) {
 		autoActivateDone_ = true;
 		return;
@@ -1017,6 +1074,7 @@ void Service::publishStatus(double now) {
 	if (recorder_.recording()) s.flags |= kStatusRecording;
 	if (settings_.general.compensateControllers) s.flags |= kStatusControllers;
 	if (settings_.general.autoActivate && !autoActivateDone_) s.flags |= kStatusAutoActivatePending;
+	if (roomChanged_) s.flags |= kStatusRoomChanged;
 	if (settings_.general.wizardCompleted) s.flags |= kStatusWizardCompleted;
 	if (markerId_.load() != vr::k_unTrackedDeviceIndexInvalid) s.flags |= kStatusMarkerDevice;
 	if (settings_.general.showMarker) s.flags |= kStatusMarkerShown;

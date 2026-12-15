@@ -276,6 +276,16 @@ Table buildTable() {
 		      s.tracker.latency = (ms < -250.0 ? -250.0 : (ms > 250.0 ? 250.0 : ms)) / 1000.0;
 		      return true;
 	      });
+	t.add("tracker", "room_setup", "room setup the saved cor pose was locked in (written by the driver; if SteamVR's room setup is\nredone, the driver says so at the next start instead of using a pose that may have moved)",
+	      [](const Settings& s) { return s.tracker.roomSetup; },
+	      [](Settings& s, std::string_view v) {
+		      const std::string_view tv = trimView(v);
+		      if (tv.size() > 120) return false;
+		      for (const char c : tv)
+			      if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;
+		      s.tracker.roomSetup = std::string(tv);
+		      return true;
+	      });
 	t.addBool("tracker", "load_ref_pose_from_file", "load saved cor pose instead of recalibration with headset + offset",
 	          [](Settings& s) -> bool& { return s.tracker.loadRefPoseFromFile; });
 	t.addDouble("tracker", "cor_x", "KEYS STARTING WITH cor_ ARE NOT SUITED FOR MANUAL MODIFICATION!\nsaved cor pose (position in m, quaternion a=w b=x c=y d=z)",

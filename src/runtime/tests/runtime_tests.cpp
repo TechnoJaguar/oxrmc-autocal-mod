@@ -208,6 +208,43 @@ void testConfig() {
 			CHECK(getConfigValue(lat, "tracker.telemetry_latency_ms") == "65.1");
 		}
 
+		// room setup fingerprint: SteamVR's chaperone file, one entry per universe
+		{
+			const std::filesystem::path chap = dir / L"chaperone_test.vrchap";
+			const auto write = [&](const char* yawOfSecond) {
+				std::ofstream out(chap, std::ios::binary);
+				out << "{\n \"jsonid\" : \"chaperone_info\",\n \"universes\" : [\n"
+				       "  { \"collision_bounds\" : [ [ [ 1, 0, 1 ], [ 1, 2, 1 ] ] ], \"play_area\" : [ 1, 1 ],\n"
+				       "    \"seated\" : { \"translation\" : [ 9, 9, 9 ], \"yaw\" : 9 },\n"
+				       "    \"standing\" : { \"translation\" : [ 0.0406891108, 1.795398, 0.752412915 ], \"yaw\" : 2.6288352 },\n"
+				       "    \"time\" : \"Fri Nov 20 01:46:47 2026\", \"universeID\" : \"1773250693\" },\n"
+				       "  { \"collision_bounds\" : [], \"play_area\" : [ 2.3, 1.6 ],\n"
+				       "    \"standing\" : { \"translation\" : [ -0.807854891, 1.61895692, 2.70718002 ], \"yaw\" : " << yawOfSecond << " },\n"
+				       "    \"time\" : \"Sun Dec 13 02:06:49 2026\", \"universeID\" : \"1797145497\" }\n ],\n \"version\" : 5\n}\n";
+			};
+			write("0.663225174");
+			const std::string first = roomSetupFingerprint(1773250693ull, chap);
+			CHECK(first == "1773250693:41,1795,752,1506");
+			const std::string newest = roomSetupFingerprint(0, chap); // no universe given: the latest room setup
+			CHECK(newest == "1797145497:-808,1619,2707,380");
+			CHECK(roomSetupFingerprint(1797145497ull, chap) == newest);
+			CHECK(roomSetupFingerprint(42, chap).empty()); // a universe without room setup
+			write("0.70"); // room setup redone: the origin turned by two degrees
+			CHECK(roomSetupFingerprint(0, chap) != newest);
+			CHECK(roomSetupFingerprint(1773250693ull, chap) == first); // the other universe is untouched
+			CHECK(roomSetupFingerprint(0, dir / L"missing.vrchap").empty());
+			{
+				std::ofstream out(chap, std::ios::binary);
+				out << "not json at all {{{";
+			}
+			CHECK(roomSetupFingerprint(0, chap).empty());
+			std::error_code ec;
+			std::filesystem::remove(chap, ec);
+			Settings room = defaultSettings();
+			CHECK(setConfigValue(room, "tracker.room_setup", newest));
+			CHECK(getConfigValue(room, "tracker.room_setup") == newest);
+		}
+
 		// awkward doubles survive exactly
 		Settings precise = defaultSettings();
 		precise.tracker.offsetForward = 12.345678901234567;

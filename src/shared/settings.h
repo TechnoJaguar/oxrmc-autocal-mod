@@ -47,6 +47,7 @@ struct TrackerSettings {
 	double latency = 0.0;              // seconds the real rig lags the telemetry (negative: telemetry lags)
 	bool loadRefPoseFromFile = false;  // "locked" reference pose: calibration restores savedRef
 	Pose savedRef;                     // valid when loadRefPoseFromFile
+	std::string roomSetup;             // room setup savedRef was locked in (runtime: roomSetupFingerprint); empty = unknown
 };
 
 struct FilterSettings {

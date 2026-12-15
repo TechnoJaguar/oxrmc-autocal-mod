@@ -103,6 +103,7 @@ enum StatusFlags : uint32_t {
 	kStatusWizardCompleted = 1u << 12,
 	kStatusMarkerDevice = 1u << 13,     // a marker device (motionPose virtual controller) is present and driven by us
 	kStatusOpenXr = 1u << 15,           // the server is the OpenXR API layer (inside the game), not the SteamVR driver
+	kStatusRoomChanged = 1u << 16,      // room setup was redone since the reference pose was locked: check it before use
 	kStatusMarkerShown = 1u << 14,      // [startup] show_marker: the marker device is visible  // the setup wizard has been completed ([startup] wizard_completed)
 };
 
