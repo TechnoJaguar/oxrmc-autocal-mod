@@ -1,5 +1,5 @@
 // Tests of the screen-correction component. Usage: ovrmc_screen_tests <group>
-// Groups: spline model filters freetrack trackir vjoy udp registry settings games e2e (no argument = all).
+// Groups: spline model filters freetrack trackir vjoy udp registry settings games presets e2e (no argument = all).
 #include <cstdio>
 #include <string>
 
@@ -17,6 +17,7 @@ void testRegistry();
 void testSettings();
 void testE2e();
 void testGames();
+void testPresets();
 
 int main(int argc, char** argv) {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -35,6 +36,7 @@ int main(int argc, char** argv) {
 	if (want("registry")) { testRegistry(); ran = true; }
 	if (want("settings")) { testSettings(); ran = true; }
 	if (want("games")) { testGames(); ran = true; }
+	if (want("presets")) { testPresets(); ran = true; }
 	if (want("e2e")) { testE2e(); ran = true; }
 	if (!ran) {
 		std::printf("unknown test group '%s'\n", group.c_str());

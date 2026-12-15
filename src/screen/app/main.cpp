@@ -7,8 +7,10 @@
 //                       Reads the telemetry read-only; the only output opened is FreeTrack on
 //                       PRIVATE object names (no registry, no vJoy, no UDP, no TrackIR.exe).
 //   --screenshot <dir>  render every page to a PNG for review (same sandbox as --selftest, with a
-//                       built-in demo profile; nothing is saved)
+//                       built-in demo profile; nothing is saved), plus a few states such as the
+//                       Geometry page after picking a screen
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPushButton>
@@ -153,6 +155,22 @@ int runScreenshots(QApplication& app, const QString& dir) {
 					if (b->text() == QStringLiteral("Next") && b->isVisible()) b->click();
 				settle(120);
 				shoot(base + QStringLiteral("-step%1").arg(step));
+			}
+		}
+		if (window.pageName(i) == QStringLiteral("Geometry")) {
+			// the screen picker: a TV with several sizes, then another size button
+			if (auto* pick = window.findChild<QComboBox*>(QStringLiteral("screenpick"))) {
+				const int idx = pick->findText(QStringLiteral("LG C5 OLED (TV)"));
+				if (idx > 0) {
+					pick->setCurrentIndex(idx);
+					emit pick->activated(idx);
+					settle(120);
+					shoot(base + QStringLiteral("-picked"));
+					for (QPushButton* b : window.findChildren<QPushButton*>())
+						if (b->text() == QStringLiteral("77") && b->isVisible()) b->click();
+					settle(120);
+					shoot(base + QStringLiteral("-picked-77"));
+				}
 			}
 		}
 		if (window.pageName(i) == QStringLiteral("Axes")) {

@@ -1,6 +1,7 @@
 // The pages of ovrmc-screen (members of MainWindow).
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -17,9 +18,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 #include "../../runtime/runtime.h"
 #include "../model.h"
+#include "../screen_presets.h"
 #include "main_window.h"
 #include "style.h"
 #include "widgets.h"
@@ -928,6 +932,110 @@ QWidget* MainWindow::buildGeometry() {
 		QFrame* card = makeCard(QStringLiteral("Screen and game camera"), &v,
 		                        QStringLiteral("Used for the mixing below, and to tell you whether the game's field of view matches "
 		                                       "your real screen - only then do 5° of rig motion look like 5° on screen."));
+		{ // pick a screen: type any part of a name, then a size; fills width, height, bezel and curve
+			auto* row = new QHBoxLayout();
+			row->setSpacing(6);
+			auto* pickLabel = new QLabel(QStringLiteral("Your screen"));
+			row->addWidget(pickLabel);
+			auto* pick = new QComboBox();
+			pick->setObjectName(QStringLiteral("screenpick")); // found by --screenshot
+			pick->setEditable(true);
+			pick->setInsertPolicy(QComboBox::NoInsert);
+			pick->setMaxVisibleItems(16);
+			pick->setMinimumWidth(320);
+			pick->addItem(QString(), -1);
+			for (std::size_t i = 0; i < screenModelCount(); ++i)
+				pick->addItem(QString::fromStdString(screenModelLabel(screenModels()[i])), static_cast<int>(i));
+			pick->lineEdit()->setPlaceholderText(QStringLiteral("Search top rated monitors and TVs"));
+			pick->lineEdit()->setClearButtonEnabled(true);
+			pick->completer()->setFilterMode(Qt::MatchContains);
+			pick->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+			pick->completer()->setCompletionMode(QCompleter::PopupCompletion);
+			const QString tip = QStringLiteral(
+			    "Top rated monitors and TVs, in RTINGS rank order. Picking one fills in the screen width and height, the "
+			    "bezel gap and the curve radius: bezel and curve are RTINGS measurements, sizes are the makers'. "
+			    "Check them against your own screen.");
+			pickLabel->setToolTip(tip);
+			pick->setToolTip(tip);
+			row->addWidget(pick, 1);
+			v->addLayout(row);
+			// sizes on a line of their own under the box: [42] [48] [55] [65] [77] [83]
+			auto* sizes = new QWidget();
+			auto* sizeRow = new QHBoxLayout(sizes);
+			sizeRow->setContentsMargins(0, 0, 0, 0);
+			sizeRow->setSpacing(4);
+			v->addWidget(sizes);
+
+			// What is picked right now (model index, size index), or -1 once a value no longer matches.
+			auto picked = std::make_shared<std::pair<int, int>>(-1, -1);
+			auto showSizes = std::make_shared<std::function<void()>>();
+			const auto apply = [this, picked, showSizes](int model, int size) {
+				const ScreenModel& m = screenModels()[model];
+				*picked = {model, size};
+				applyScreenSize(prof().geometry, m.sizes[size]);
+				reload();
+				changed();
+				(*showSizes)();
+			};
+			*showSizes = [sizes, sizeRow, picked, apply] {
+				while (QLayoutItem* it = sizeRow->takeAt(0)) { // later: the clicked button may be one of them
+					if (QWidget* w = it->widget()) {
+						w->hide();
+						w->deleteLater();
+					}
+					delete it;
+				}
+				const int mi = picked->first;
+				if (mi < 0 || screenModels()[mi].sizeCount < 2) {
+					sizes->hide();
+					return;
+				}
+				const ScreenModel& m = screenModels()[mi];
+				sizeRow->addWidget(new QLabel(QStringLiteral("Size")));
+				for (std::size_t j = 0; j < m.sizeCount; ++j) {
+					auto* b = new QPushButton(QString::number(m.sizes[j].soldAs));
+					b->setObjectName(QStringLiteral("seg"));
+					b->setCheckable(true);
+					b->setChecked(static_cast<int>(j) == picked->second);
+					b->setToolTip(QStringLiteral("%1\" viewable").arg(m.sizes[j].diagonal, 0, 'f', 1));
+					b->setMinimumWidth(0);
+					b->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+					QObject::connect(b, &QPushButton::clicked, b, [apply, mi, j] { apply(mi, static_cast<int>(j)); });
+					sizeRow->addWidget(b);
+				}
+				sizeRow->addStretch(1);
+				sizes->show();
+			};
+			sizes->hide();
+			const auto choose = [this, pick, apply](int index) {
+				const int mi = index >= 0 ? pick->itemData(index).toInt() : -1;
+				if (mi < 0) return;
+				const ScreenModel& m = screenModels()[mi];
+				// keep the size closest to the one already entered
+				const double now = geometryDiagonal(prof().geometry, m.sizes[0].aspectW, m.sizes[0].aspectH);
+				const ScreenSize& z = nearestScreenSize(m, now);
+				apply(mi, static_cast<int>(&z - m.sizes));
+			};
+			connect(pick, &QComboBox::activated, this, choose);
+			connect(pick->completer(), qOverload<const QString&>(&QCompleter::activated), this,
+			        [pick, choose](const QString& text) { choose(pick->findText(text)); });
+			// A picked screen stays picked until one of the values it set is changed (or another
+			// profile is shown); then the box goes back to empty.
+			derived_.push_back([this, pick, picked, showSizes] {
+				if (picked->first < 0) return;
+				GeometrySettings want = prof().geometry;
+				applyScreenSize(want, screenModels()[picked->first].sizes[picked->second]);
+				const GeometrySettings& g = prof().geometry;
+				const auto same = [](double a, double b) { return std::fabs(a - b) < 0.05; };
+				if (same(g.screenWidth, want.screenWidth) && same(g.screenHeight, want.screenHeight) &&
+				    same(g.bezel, want.bezel) && same(g.curveRadius, want.curveRadius))
+					return;
+				*picked = {-1, -1};
+				pick->setCurrentIndex(0);
+				pick->setEditText(QString());
+				(*showSizes)();
+			});
+		}
 		auto* grid = new QGridLayout();
 		grid->setHorizontalSpacing(12);
 		grid->setVerticalSpacing(8);
