@@ -86,6 +86,11 @@ Light::State lightOf(const OutputStatus& s) {
 	}
 }
 
+// For the 30 Hz live updates: setting a style sheet re-polishes the widget even when it is the same one.
+void setCss(QWidget* w, const QString& css) {
+	if (w->styleSheet() != css) w->setStyleSheet(css);
+}
+
 QPushButton* button(const QString& text, bool primary = false) {
 	auto* b = new QPushButton(text);
 	if (primary) b->setProperty("primary", true);
@@ -97,12 +102,132 @@ QPushButton* button(const QString& text, bool primary = false) {
 
 // =================================================================== Home
 
+// The whole setup as four big steps, each showing where it stands and leading to its page. It can be hidden
+// once everything works, and brought back from the Home page.
+QWidget* MainWindow::buildGuide() {
+	auto* wrap = new QWidget();
+	wrap->setObjectName(QStringLiteral("plain"));
+	auto* outer = new QVBoxLayout(wrap);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(8);
+
+	auto* guide = new QWidget(wrap);
+	guide->setObjectName(QStringLiteral("plain"));
+	auto* gv = new QVBoxLayout(guide);
+	gv->setContentsMargins(0, 0, 0, 0);
+	gv->setSpacing(8);
+	auto* head = new QHBoxLayout();
+	auto* title = new QLabel(QStringLiteral("Quick start"));
+	title->setObjectName(QStringLiteral("h2"));
+	head->addWidget(title);
+	head->addWidget(mutedLabel(QStringLiteral("Four steps, left to right. Each one opens its page.")), 1);
+	auto* hide = new QPushButton(QStringLiteral("Hide"));
+	hide->setObjectName(QStringLiteral("link"));
+	hide->setCursor(Qt::PointingHandCursor);
+	hide->setToolTip(QStringLiteral("Hide the quick start once everything works. It can be shown again from here."));
+	head->addWidget(hide);
+	gv->addLayout(head);
+
+	auto* row = new QHBoxLayout();
+	row->setSpacing(12);
+	struct Step {
+		const char* title;
+		int page; // -1: start / stop
+	};
+	const Step steps[4] = {{"Pick your screen", 4}, {"Connect the game", 5}, {"Match your rig", 1}, {"Start", -1}};
+	std::vector<QLabel*> states;
+	for (int i = 0; i < 4; ++i) {
+		auto* tile = new QPushButton();
+		tile->setObjectName(QStringLiteral("tile"));
+		tile->setCursor(Qt::PointingHandCursor);
+		tile->setMinimumHeight(104);
+		tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+		tile->setAccessibleName(QStringLiteral("Step %1: %2").arg(i + 1).arg(QString::fromLatin1(steps[i].title)));
+		auto* tv = new QVBoxLayout(tile);
+		tv->setContentsMargins(16, 12, 16, 12);
+		tv->setSpacing(3);
+		auto* num = new QLabel(QStringLiteral("STEP %1").arg(i + 1));
+		num->setObjectName(QStringLiteral("tilenum"));
+		auto* name = new QLabel(QString::fromLatin1(steps[i].title));
+		name->setObjectName(QStringLiteral("tiletitle"));
+		auto* state = mutedLabel(QString());
+		state->setWordWrap(true);
+		for (QLabel* l : {num, name, state}) {
+			l->setAttribute(Qt::WA_TransparentForMouseEvents); // the tile itself takes the click
+			tv->addWidget(l);
+		}
+		tv->addStretch(1);
+		states.push_back(state);
+		row->addWidget(tile, 1);
+		const int page = steps[i].page;
+		connect(tile, &QPushButton::clicked, this, [this, page] {
+			if (page >= 0) showPage(page);
+			else setOutputsRunning(!engine_->outputsRunning());
+		});
+	}
+	gv->addLayout(row);
+	outer->addWidget(guide);
+
+	auto* show = new QPushButton(QStringLiteral("Show quick start"));
+	show->setObjectName(QStringLiteral("link"));
+	show->setCursor(Qt::PointingHandCursor);
+	outer->addWidget(show, 0, Qt::AlignLeft);
+
+	const auto apply = [this, guide, show] {
+		guide->setVisible(settings_.showGuide);
+		show->setVisible(!settings_.showGuide);
+	};
+	apply();
+	connect(hide, &QPushButton::clicked, this, [this, apply] {
+		settings_.showGuide = false;
+		apply();
+		scheduleSave();
+	});
+	connect(show, &QPushButton::clicked, this, [this, apply, guide] {
+		settings_.showGuide = true;
+		apply();
+		fadeIn(guide);
+		scheduleSave();
+	});
+
+	const auto mark = [](QLabel* l, bool done, const QString& text) {
+		const QString html = QStringLiteral("<span style='color:%1'>%2</span> %3")
+		                         .arg(done ? kOk.name() : kWarn.name(), done ? QStringLiteral("\u2713") : QStringLiteral("\u25CB"),
+		                              text.toHtmlEscaped());
+		if (l->text() != html) l->setText(html);
+	};
+	live_.push_back([this, states, mark](const EngineSnapshot& s) {
+		if (!settings_.showGuide) return;
+		const GeometrySettings& g = prof().geometry;
+		if (g.screenWidth > 0 && g.eyeDistance > 0) {
+			const char* kind = g.layout == ScreenLayout::Triple ? "triple" : (g.layout == ScreenLayout::Curved ? "curved" : "single");
+			mark(states[0], true, QStringLiteral("%1 cm wide, %2, %3 cm away").arg(g.screenWidth, 0, 'f', 0).arg(QLatin1String(kind)).arg(g.eyeDistance, 0, 'f', 0));
+		} else {
+			mark(states[0], false, QStringLiteral("Choose your monitor or TV, or type its size."));
+		}
+		const OutputSettings& o = prof().outputs;
+		QStringList on;
+		if (o.freetrack) on << QStringLiteral("FreeTrack");
+		if (o.trackir) on << QStringLiteral("TrackIR-compatible");
+		if (o.vjoy) on << QStringLiteral("vJoy");
+		if (o.udp) on << QStringLiteral("UDP");
+		mark(states[1], !on.isEmpty(), on.isEmpty() ? QStringLiteral("Choose how the game receives head tracking.") : on.join(QStringLiteral(", ")));
+		const bool lever = g.eyeForward != 0 || g.eyeUp != 0 || g.eyeRight != 0 || g.trimForward != 0 || g.trimUp != 0 || g.trimRight != 0;
+		mark(states[2], lever, lever ? (g.fromVr ? QStringLiteral("Pivot taken from your VR calibration.") : QStringLiteral("Pivot position set."))
+		                             : QStringLiteral("Import your VR calibration, or tune it by eye."));
+		mark(states[3], s.outputsRunning, s.outputsRunning ? QStringLiteral("Running. Press to stop.") : QStringLiteral("Press here, then start the game."));
+	});
+	return wrap;
+}
+
 QWidget* MainWindow::buildHome() {
 	QVBoxLayout* body = nullptr;
 	QWidget* page = makePage(QStringLiteral("Home"), QStringLiteral("Keep the virtual cockpit locked to your rig"),
 	                         QStringLiteral("Reads your motion software's rig telemetry and counter-moves the in-game camera "
 	                                        "through head tracking, so the picture on your fixed screens moves with the cockpit."),
 	                         &body);
+
+	body->addWidget(buildGuide());
 
 	// profile row
 	auto* profileRow = new QHBoxLayout();
@@ -619,8 +744,10 @@ QWidget* MainWindow::buildSetup() {
 	navRow->addWidget(testState, 1);
 	b->addLayout(navRow);
 	const auto go = [this, steps, stepTitle, back, next, titles](int index) {
+		const int was = steps->currentIndex();
 		setupStep_ = std::clamp(index, 0, steps->count() - 1);
 		steps->setCurrentIndex(setupStep_);
+		if (was != setupStep_) fadeIn(steps->currentWidget());
 		stepTitle->setText(titles[setupStep_]);
 		back->setEnabled(setupStep_ > 0);
 		next->setEnabled(setupStep_ + 1 < steps->count());
@@ -1285,7 +1412,7 @@ QWidget* MainWindow::buildOutputs() {
 		live_.push_back([light, msg, member](const EngineSnapshot& s) {
 			const OutputStatus& st = s.*member;
 			light->setState(lightOf(st));
-			msg->setStyleSheet(colorCss(st.state == OutputState::Error ? kBad : kMuted));
+			setCss(msg, colorCss(st.state == OutputState::Error ? kBad : kMuted));
 			msg->setText(QString::fromStdString(st.message));
 		});
 	};
@@ -1642,13 +1769,13 @@ QWidget* MainWindow::buildTest() {
 	connect(stop, &QPushButton::clicked, this, [this] { engine_->stopTest(); });
 	live_.push_back([big](const EngineSnapshot& s) {
 		if (!s.testActive) {
-			big->setStyleSheet(colorCss(kMuted));
+			setCss(big, colorCss(kMuted));
 			big->setText(QStringLiteral("idle"));
 		} else if (s.testCountdown > 0) {
-			big->setStyleSheet(colorCss(kWarn));
+			setCss(big, colorCss(kWarn));
 			big->setText(QStringLiteral("starts in %1").arg(std::ceil(s.testCountdown), 0, 'f', 0));
 		} else {
-			big->setStyleSheet(colorCss(kOk));
+			setCss(big, colorCss(kOk));
 			big->setText(QStringLiteral("%1").arg(s.testValue, 0, 'f', 1));
 		}
 	});

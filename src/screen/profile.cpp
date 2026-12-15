@@ -550,6 +550,7 @@ bool loadScreenSettings(AppSettings& out, const std::filesystem::path& file, std
 			r.get("start_minimized", s.startMinimized);
 			r.get("auto_start", s.autoStart);
 			r.get("auto_switch", s.autoSwitch);
+			r.get("show_guide", s.showGuide);
 			r.get("hotkey_centre", s.hotkeyCentre);
 			r.get("hotkey_toggle", s.hotkeyToggle);
 			r.get("hotkey_gain_up", s.hotkeyGainUp);
@@ -591,6 +592,7 @@ bool saveScreenSettings(const AppSettings& s, const std::filesystem::path& file,
 	os << "auto_start = " << (s.autoStart ? 1 : 0) << "\n";
 	os << "; select a game's profile automatically while the game runs\n";
 	os << "auto_switch = " << (s.autoSwitch ? 1 : 0) << "\n";
+	os << "show_guide = " << (s.showGuide ? 1 : 0) << "\n";
 	os << "; global hotkeys, e.g. CTRL+ALT+C; NONE disables\n";
 	os << "hotkey_centre = " << escape(s.hotkeyCentre) << "\n";
 	os << "hotkey_toggle = " << escape(s.hotkeyToggle) << "\n";

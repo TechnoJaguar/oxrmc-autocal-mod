@@ -142,6 +142,7 @@ struct AppSettings {
 	bool startMinimized = false;
 	bool autoStart = false;
 	bool autoSwitch = true; // select a game's profile while it runs (see games.h)
+	bool showGuide = true;  // the four quick-start steps at the top of the Home page
 	std::string hotkeyCentre = "CTRL+ALT+C";
 	std::string hotkeyToggle = "CTRL+ALT+S";
 	std::string hotkeyGainUp = "CTRL+ALT+PGUP";
