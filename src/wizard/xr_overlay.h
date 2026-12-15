@@ -45,6 +45,7 @@ public:
 	bool dashboardVisible() const override { return false; }
 	bool anySurfaceVisible() const override { return floatingVisible(); }
 	bool place(bool force) override;
+	bool needsUpload() const override;
 	void upload(const QImage& image) override;
 	Frame poll(QWidget* target) override;
 	void setMarker(const MarkerState& state) override;

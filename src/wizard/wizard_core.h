@@ -28,11 +28,13 @@ enum class SolveFailure : uint32_t { None = 0, TooFewSamples, NoRigMotion, NoHea
 struct Line {
 	enum Kind { Text, Ok, Pending, Warn, Bad, Bullet } kind = Text;
 	std::string text;
+	bool operator==(const Line&) const = default;
 };
 struct Bar {
 	std::string label, value;
 	double fraction = 0; // 0..1
 	bool done = false;
+	bool operator==(const Bar&) const = default;
 };
 struct Choice {
 	int id = 0;
@@ -40,18 +42,21 @@ struct Choice {
 	bool enabled = true;
 	bool toggle = false, checked = false;
 	bool compact = false; // lower row (pages with many choices)
+	bool operator==(const Choice&) const = default;
 };
 struct Stepper { // a value with - / + buttons ("slider" that also works with gaze dwell)
 	int minusId = 0, plusId = 0;
 	std::string label, value;
 	double fraction = 0;
 	bool enabled = true;
+	bool operator==(const Stepper&) const = default;
 };
 struct Chip { // small on/off button; several sit in one row
 	int id = 0;
 	std::string label;
 	bool checked = false;
 	bool enabled = true;
+	bool operator==(const Chip&) const = default;
 };
 struct Button {
 	int id = 0;
@@ -59,6 +64,7 @@ struct Button {
 	bool enabled = true;
 	bool primary = false;
 	double dwellSeconds = 1.5; // gaze dwell needed to press it
+	bool operator==(const Button&) const = default;
 };
 
 struct ViewModel {
@@ -77,6 +83,7 @@ struct ViewModel {
 	Line status;                 // one line above the buttons
 	bool handsFree = false;      // a recording / verification is running: gaze dwell is disabled
 	double progress = -1;        // 0..1 for a progress strip, < 0 = none
+	bool operator==(const ViewModel&) const = default;
 };
 
 enum Command { // ids of buttons; choices use kChoice + index

@@ -627,6 +627,11 @@ bool XrOverlay::place(bool force) {
 	return true;
 }
 
+bool XrOverlay::needsUpload() const {
+	std::lock_guard lock(d_->mutex);
+	return d_->image.isNull();
+}
+
 void XrOverlay::upload(const QImage& image) {
 	QImage copy = image.convertToFormat(QImage::Format_RGBA8888);
 	copy.detach();

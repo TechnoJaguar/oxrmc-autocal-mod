@@ -37,6 +37,7 @@ public:
 	QImage renderImage();
 	// True if something changed on screen since the last call.
 	bool takeDirty();
+	void markClean() { dirty_ = false; }
 
 protected:
 	void keyPressEvent(QKeyEvent* event) override;
@@ -52,6 +53,7 @@ private:
 
 	bool vrMode_;
 	ViewModel model_;
+	bool modelSet_ = false;
 	QString shape_;
 	bool dirty_ = true;
 

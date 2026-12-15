@@ -334,6 +334,10 @@ QString WizardWidget::shapeOf(const ViewModel& m) {
 }
 
 void WizardWidget::setModel(const ViewModel& model) {
+	// Called 20 times a second. An unchanged page (the dashboard home page for hours) needs no new picture:
+	// each one is a full render of the page and an upload to the headset.
+	if (modelSet_ && model == model_) return;
+	modelSet_ = true;
 	const QString shape = shapeOf(model);
 	if (shape != shape_) {
 		shape_ = shape;

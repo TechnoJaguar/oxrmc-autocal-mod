@@ -35,6 +35,8 @@ public:
 	virtual bool floatingVisible() const = 0;
 	virtual bool dashboardVisible() const = 0;
 	virtual bool anySurfaceVisible() const = 0;
+	// True while a visible surface has no picture yet: the caller uploads one even if the page did not change.
+	virtual bool needsUpload() const = 0;
 	// Places the floating panel in front of where the headset looks now (heading only, upright).
 	// With force = false it is only moved if the user has moved or turned well away from it.
 	virtual bool place(bool force) = 0;

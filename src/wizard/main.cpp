@@ -506,7 +506,10 @@ int main(int argc, char** argv) {
 				gazeOff = 0;
 			}
 			// Render only while somebody can see it.
-			if (overlay.anySurfaceVisible() && widget.takeDirty()) overlay.upload(widget.renderImage());
+			if (overlay.anySurfaceVisible() && (overlay.needsUpload() || widget.takeDirty())) {
+				widget.markClean();
+				overlay.upload(widget.renderImage());
+			}
 
 			const MarkerInfo info = core.marker();
 			MarkerState marker;
