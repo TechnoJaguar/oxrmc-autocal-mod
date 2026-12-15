@@ -88,6 +88,7 @@ struct Engine::Impl {
 	std::thread thread;
 	std::atomic<bool> quit{false};
 	std::atomic<double> rateHz{250.0}; // ticks per second: the profile's update rate
+	std::atomic<bool> idle{false};     // see Engine::setIdle
 	bool threadRunning = false;
 
 	// configuration (guarded by mtx)
@@ -324,7 +325,8 @@ struct Engine::Impl {
 		while (!quit.load(std::memory_order_relaxed)) {
 			double now = secondsNow();
 			tick(now);
-			next += 1.0 / rateHz.load(std::memory_order_relaxed); // follows profile changes
+			// follows profile changes; with nothing to feed and nobody watching, the slowest rate is enough
+			next += 1.0 / (idle.load(std::memory_order_relaxed) ? kMinUpdateRate : rateHz.load(std::memory_order_relaxed));
 			if (next > now + 0.05) next = now;                       // rate raised a lot: no long wait
 			now = secondsNow();
 			if (next < now - 0.1) next = now; // fell far behind (suspend, debugger): do not burst
@@ -406,6 +408,8 @@ void Engine::stopOutputs() {
 	impl_->snap.outputsRunning = false;
 	impl_->snap.freetrack = impl_->snap.trackir = impl_->snap.vjoy = impl_->snap.udp = OutputStatus{};
 }
+
+void Engine::setIdle(bool idle) { impl_->idle.store(idle, std::memory_order_relaxed); }
 
 bool Engine::outputsRunning() const {
 	std::lock_guard lock(impl_->mtx);

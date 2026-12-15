@@ -91,6 +91,10 @@ pass through unchanged.
 | Test | Test signal generator. |
 | Options | Start-up behaviour, global hotkeys, about. |
 
+**Quick start** (top of the Home page) is the whole setup as four large steps: pick your screen, connect
+the game, match your rig, start. Each step shows where it stands and opens its page. **Hide** puts it
+away once everything works; **Show quick start** brings it back.
+
 **Master gain** (Home page) scales all compensation of the profile: every axis and the mixing. 100 %
 is physically correct, 0 % sends nothing, up to 200 %. Use it to dial the overall effect up or
 down without touching the per-axis factors; it is saved per profile.
@@ -454,6 +458,7 @@ Three starter profiles are created on first run. They are starting points, not p
 | `active_profile` | `Default` | Selected profile. |
 | `start_minimized` | 0 | Start minimised to the tray. |
 | `auto_start` | 0 | Start the outputs when the program starts. |
+| `show_guide` | 1 | Show the quick start steps on the Home page. |
 | `auto_switch` | 1 | Select game profiles automatically (see Game profiles). |
 | `hotkey_centre`, `hotkey_toggle` | `CTRL+ALT+C`, `CTRL+ALT+S` | Global hotkeys. `NONE` disables. |
 | `hotkey_gain_up`, `hotkey_gain_down` | `CTRL+ALT+PGUP`, `CTRL+ALT+PGDN` | Master gain ±5 %. |

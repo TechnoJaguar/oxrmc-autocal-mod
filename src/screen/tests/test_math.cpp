@@ -76,6 +76,17 @@ void testSpline() {
 		CHECK_NEAR(Spline({}, 30, 75).value(10), 25.0, 1e-9);
 	}
 	{ // one point: line from the origin through it, flat afterwards
+		// setting the same curve again is a no-op, a different one still takes effect
+		{
+			Spline same({{10, 5}, {20, 40}}, 30, 75);
+			const double before = same.value(15);
+			same.set({{20, 40}, {10, 5}}, 30, 75); // same points, other order
+			CHECK(same.value(15) == before);
+			same.set({{10, 5}, {20, 20}}, 30, 75);
+			CHECK(same.value(15) != before);
+			same.set({{10, 5}, {20, 20}}, 30, 40); // only the clamp changed
+			CHECK(same.maxOutput() == 40);
+		}
 		const Spline s({{20, 40}}, 30, 75);
 		CHECK_NEAR(s.value(10), 20, 1e-9);
 		CHECK_NEAR(s.value(5), 10, 1e-9);

@@ -820,6 +820,7 @@ void MainWindow::refreshLive() {
 	++liveCounter_;
 	// Hidden in the tray or minimised: nobody sees the pages, so leave them alone (30 times a second otherwise).
 	const bool unseen = !options_.sandbox && (isHidden() || isMinimized());
+	engine_->setIdle(unseen && !s.outputsRunning && !s.testActive);
 	if (!unseen)
 		for (const auto& f : live_) f(s);
 

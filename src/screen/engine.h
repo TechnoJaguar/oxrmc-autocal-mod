@@ -76,6 +76,8 @@ public:
 	void startOutputs();
 	void stopOutputs();
 	bool outputsRunning() const;
+	// Outputs stopped and the window hidden: tick at the minimum rate instead of the profile's (up to 1000 Hz).
+	void setIdle(bool idle);
 
 	void setEnabled(bool enabled); // disabled = send the neutral pose
 	bool enabled() const;

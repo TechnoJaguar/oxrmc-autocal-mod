@@ -195,6 +195,19 @@ void testConfig() {
 		CHECK(loadConfig(loaded2, &error));
 		CHECK(sameSettings(loaded2, defaults));
 
+		// the latency key: no C-locale formatting, a decimal comma is read, trailing junk is refused
+		{
+			Settings lat = defaultSettings();
+			CHECK(setConfigValue(lat, "tracker.telemetry_latency_ms", "12,5"));
+			CHECK(std::abs(lat.tracker.latency - 0.0125) < 1e-12);
+			CHECK(getConfigValue(lat, "tracker.telemetry_latency_ms") == "12.5");
+			CHECK(!setConfigValue(lat, "tracker.telemetry_latency_ms", "12abc"));
+			CHECK(setConfigValue(lat, "tracker.telemetry_latency_ms", "-400"));
+			CHECK(lat.tracker.latency == -0.25);
+			lat.tracker.latency = 0.0651234;
+			CHECK(getConfigValue(lat, "tracker.telemetry_latency_ms") == "65.1");
+		}
+
 		// awkward doubles survive exactly
 		Settings precise = defaultSettings();
 		precise.tracker.offsetForward = 12.345678901234567;
