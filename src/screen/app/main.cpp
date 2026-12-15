@@ -10,7 +10,10 @@
 //                       built-in demo profile; nothing is saved), plus a few states such as the
 //                       Geometry page after picking a screen
 #include <QApplication>
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QCompleter>
+#include <QLineEdit>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPushButton>
@@ -160,7 +163,16 @@ int runScreenshots(QApplication& app, const QString& dir) {
 		if (window.pageName(i) == QStringLiteral("Geometry")) {
 			// the screen picker: a TV with several sizes, then another size button
 			if (auto* pick = window.findChild<QComboBox*>(QStringLiteral("screenpick"))) {
-				const int idx = pick->findText(QStringLiteral("LG C5 OLED (TV)"));
+				// the search results for "lg oled": both headings, each over its matches
+				pick->lineEdit()->setText(QStringLiteral("lg oled"));
+				emit pick->lineEdit()->textEdited(pick->lineEdit()->text());
+				settle(150);
+				if (QWidget* popup = pick->completer()->popup()) {
+					if (popup->isVisible()) popup->grab().save(QDir(dir).filePath(base + QStringLiteral("-search.png")));
+					popup->hide();
+				}
+				pick->lineEdit()->clear();
+				const int idx = pick->findText(QStringLiteral("LG C5 OLED"));
 				if (idx > 0) {
 					pick->setCurrentIndex(idx);
 					emit pick->activated(idx);

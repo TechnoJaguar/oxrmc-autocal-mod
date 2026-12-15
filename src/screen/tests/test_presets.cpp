@@ -22,11 +22,13 @@ void testPresets() {
 
 	// The table: every model has sizes the geometry can use, labels are unique and say what it is.
 	CHECK(screenModelCount() > 200);
-	std::set<std::string> labels;
-	bool sane = true;
+	std::set<std::string> labels, names; // the picker lists bare names under Monitors / TVs headings
+	bool sane = true, monitorsFirst = true;
 	for (std::size_t i = 0; i < screenModelCount(); ++i) {
 		const ScreenModel& m = screenModels()[i];
 		labels.insert(screenModelLabel(m));
+		names.insert(m.name);
+		if (i > 0 && screenModels()[i - 1].tv && !m.tv) monitorsFirst = false;
 		if (m.sizeCount == 0) sane = false;
 		std::set<int> sold;
 		for (std::size_t j = 0; j < m.sizeCount; ++j) {
@@ -39,6 +41,8 @@ void testPresets() {
 	}
 	CHECK(sane);
 	CHECK(labels.size() == screenModelCount());
+	CHECK(names.size() == screenModelCount());
+	CHECK(monitorsFirst);
 
 	// Nearest size: the picker keeps the size closest to the one already entered.
 	const ScreenModel* c5 = findModel("LG C5 OLED");

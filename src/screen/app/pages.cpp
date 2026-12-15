@@ -1,7 +1,10 @@
 // The pages of ovrmc-screen (members of MainWindow).
 #include <QCheckBox>
 #include <QComboBox>
+#include <QAbstractItemView>
 #include <QCompleter>
+#include <QSortFilterProxyModel>
+#include <QStandardItemModel>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -31,6 +34,43 @@
 namespace ovrmc::screen::ui {
 
 namespace {
+
+// The screen list of the "Your screen" box: a "Monitors" and a "TVs" heading over their models.
+// While typing, a model shows when every typed word is in its name, and a heading while its
+// group still has one. Roles: model index (-1 the empty row, -2 a heading) and group (0, 1).
+constexpr int kModelRole = Qt::UserRole, kGroupRole = Qt::UserRole + 1;
+class ScreenFilter : public QSortFilterProxyModel {
+public:
+	using QSortFilterProxyModel::QSortFilterProxyModel;
+	void setQuery(const QString& text) {
+		words_ = text.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+		invalidateFilter();
+	}
+
+protected:
+	bool filterAcceptsRow(int row, const QModelIndex& parent) const override {
+		const QAbstractItemModel* m = sourceModel();
+		const int mi = m->index(row, 0, parent).data(kModelRole).toInt();
+		if (mi >= 0) return matches(m->index(row, 0, parent));
+		if (mi == -1) return false;
+		const int group = m->index(row, 0, parent).data(kGroupRole).toInt();
+		for (int r = row + 1; r < m->rowCount(parent); ++r) {
+			const QModelIndex i = m->index(r, 0, parent);
+			if (i.data(kGroupRole).toInt() != group) break;
+			if (matches(i)) return true;
+		}
+		return false;
+	}
+
+private:
+	bool matches(const QModelIndex& i) const {
+		const QString name = i.data(Qt::DisplayRole).toString().toLower();
+		for (const QString& w : words_)
+			if (!name.contains(w)) return false;
+		return true;
+	}
+	QStringList words_;
+};
 
 const char* const kDofNames[6] = {"Sway", "Surge", "Heave", "Yaw", "Roll", "Pitch"};
 const char* const kDofUnits[6] = {"mm", "mm", "mm", "°", "°", "°"};
@@ -943,14 +983,59 @@ QWidget* MainWindow::buildGeometry() {
 			pick->setInsertPolicy(QComboBox::NoInsert);
 			pick->setMaxVisibleItems(16);
 			pick->setMinimumWidth(320);
-			pick->addItem(QString(), -1);
-			for (std::size_t i = 0; i < screenModelCount(); ++i)
-				pick->addItem(QString::fromStdString(screenModelLabel(screenModels()[i])), static_cast<int>(i));
+			auto* list = new QStandardItemModel(pick);
+			{
+				auto* blank = new QStandardItem(QString());
+				blank->setData(-1, kModelRole);
+				blank->setData(-1, kGroupRole);
+				list->appendRow(blank);
+				for (int group = 0; group < 2; ++group) {
+					auto* head = new QStandardItem(group ? QStringLiteral("TVs") : QStringLiteral("Monitors"));
+					head->setData(-2, kModelRole);
+					head->setData(group, kGroupRole);
+					head->setFlags(Qt::NoItemFlags);
+					QFont f = head->font();
+					f.setBold(true);
+					f.setCapitalization(QFont::AllUppercase);
+					f.setLetterSpacing(QFont::AbsoluteSpacing, 1.0);
+					f.setPointSizeF(f.pointSizeF() * 0.85);
+					head->setFont(f);
+					head->setForeground(kAccent);
+					list->appendRow(head);
+					for (std::size_t i = 0; i < screenModelCount(); ++i) {
+						const ScreenModel& m = screenModels()[i];
+						if (m.tv != (group == 1)) continue;
+						auto* it = new QStandardItem(QString::fromUtf8(m.name));
+						it->setData(static_cast<int>(i), kModelRole);
+						it->setData(group, kGroupRole);
+						QStringList sold;
+						for (std::size_t j = 0; j < m.sizeCount; ++j) sold << QString::number(m.sizes[j].soldAs);
+						it->setToolTip(sold.join(QStringLiteral(" · ")) + QStringLiteral("\""));
+						list->appendRow(it);
+					}
+				}
+			}
+			pick->setModel(list);
+			pick->setCurrentIndex(0);
 			pick->lineEdit()->setPlaceholderText(QStringLiteral("Search top rated monitors and TVs"));
 			pick->lineEdit()->setClearButtonEnabled(true);
-			pick->completer()->setFilterMode(Qt::MatchContains);
-			pick->completer()->setCaseSensitivity(Qt::CaseInsensitive);
-			pick->completer()->setCompletionMode(QCompleter::PopupCompletion);
+			// Search: our filter (whole words, headings kept) behind an unfiltered completer popup.
+			auto* filter = new ScreenFilter(pick);
+			filter->setSourceModel(list);
+			auto* search = new QCompleter(filter, pick);
+			search->setCompletionMode(QCompleter::UnfilteredPopupCompletion);
+			search->setCaseSensitivity(Qt::CaseInsensitive);
+			search->setMaxVisibleItems(16);
+			pick->setCompleter(search);
+			// the popup is a window of its own, out of reach of the window's style sheet: same look as a combo list
+			search->popup()->setStyleSheet(QStringLiteral(
+			    "QAbstractItemView { background: #1c2129; color: #eceef1; border: 1px solid #333c49; outline: none;"
+			    "  selection-background-color: #2f81f7; selection-color: #ffffff; font-family: 'Segoe UI'; font-size: 14px; }"
+			    "QAbstractItemView::item { padding: 4px 8px; }"));
+			connect(pick->lineEdit(), &QLineEdit::textEdited, this, [filter, search](const QString& text) {
+				filter->setQuery(text);
+				if (!text.trimmed().isEmpty()) search->complete();
+			});
 			const QString tip = QStringLiteral(
 			    "Top rated monitors and TVs, in RTINGS rank order. Picking one fills in the screen width and height, the "
 			    "bezel gap and the curve radius: bezel and curve are RTINGS measurements, sizes are the makers'. "
@@ -1017,7 +1102,7 @@ QWidget* MainWindow::buildGeometry() {
 				apply(mi, static_cast<int>(&z - m.sizes));
 			};
 			connect(pick, &QComboBox::activated, this, choose);
-			connect(pick->completer(), qOverload<const QString&>(&QCompleter::activated), this,
+			connect(search, qOverload<const QString&>(&QCompleter::activated), this,
 			        [pick, choose](const QString& text) { choose(pick->findText(text)); });
 			// A picked screen stays picked until one of the values it set is changed (or another
 			// profile is shown); then the box goes back to empty.
