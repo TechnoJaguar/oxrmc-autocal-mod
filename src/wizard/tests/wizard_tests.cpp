@@ -1303,7 +1303,7 @@ void testYawQuestion() {
 		toMotion(h);
 		h.click(kChoice);
 		h.click(kChoice + 1);
-		check(h.core->page() == Page::Yaw && contains(h.view().title, "step 2 of your test") && contains(h.allText(), "Step 2: run a yaw test") && h.link.recordingStarts == 0,
+		check(h.core->page() == Page::Yaw && contains(h.view().title, "step 2 of your test") && contains(h.allText(), "Step 2: turn the rig slowly left and right") && h.link.recordingStarts == 0,
 		      "Yes -> how the yaw step works with your own motion software (\"%s\")", h.view().title.c_str());
 		h.click(kBack);
 		check(h.core->page() == Page::Yaw && contains(h.view().title, "Can your rig turn"), "Back returns to the question");
@@ -1336,7 +1336,7 @@ void testYawQuestion() {
 		h.click(kChoice + 1);
 		check(h.core->page() == Page::Yaw, "\"Move the rig for me\" -> the yaw question comes before the safety page");
 		h.click(kChoice + 1);
-		check(contains(h.view().title, "motion profile") && contains(h.allText(), "DiRT Rally 2.0") && contains(h.allText(), "traction loss") && h.sender.starts == 0,
+		check(contains(h.view().title, "motion profile") && contains(h.allText(), "DiRT Rally 2.0") && contains(h.allText(), "Rear Traction loss to yaw") && contains(h.allText(), "Gentle \"Washout\" is fine") && h.sender.starts == 0,
 		      "Yes -> what the motion profile needs for the yaw move; nothing moves yet");
 		h.click(kPrimary);
 		check(h.core->page() == Page::Safety, "Continue -> safety page");

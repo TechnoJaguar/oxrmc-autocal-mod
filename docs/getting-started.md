@@ -165,7 +165,7 @@ The rig has to tilt left/right and forward/back a few times. A few degrees is en
 
 | Choice | What happens |
 |---|---|
-| "I'll start the test in my motion software" | You run the test yourself. In SimHub: "VR MC Monitor", press "Start roll test", then "Start pitch test", and a yaw test if your rig has a yaw or traction-loss axis. Any roll and pitch test works, and so does slowly moving the sliders by hand. Recording starts at once. |
+| "I'll start the test in my motion software" | You run the test yourself. In SimHub: "VR MC Monitor", press "Start roll test", then "Start pitch test". Any roll and pitch test works, and so does slowly moving the sliders by hand. Recording starts at once. |
 | "Move the rig for me (as DiRT Rally 2.0)" | The wizard sends DiRT Rally 2.0 UDP telemetry to `127.0.0.1:20777`. Select "DiRT Rally 2.0" as the game in SimHub or FlyPT Mover first. |
 | "Move the rig for me (Sim Racing Studio)" | The wizard sends Sim Racing Studio API packets to `127.0.0.1:33001`. |
 
@@ -204,23 +204,57 @@ the rear sideways. Yaw is one of the most visible things to get right, so the wi
 wizard slides its pretend car sideways, by up to 10° of slip angle. The rig only turns if your
 motion profile uses that:
 
-1. In your motion software, open the profile used for DiRT Rally 2.0 (or the one the Sim Racing
-   Studio API drives).
-2. The yaw or traction-loss axis must be switched on, and driven by traction loss (the car's
-   sideways slip / yaw angle) with a gain above zero.
-3. Loosen limits, dead zones and heavy smoothing on that axis: the test move needs 3° or more of
-   travel.
-4. If the Yaw row ends at "none found", go back and choose "I'll start the test in my motion
-   software" to run the yaw test yourself.
+In SimHub (names as they appear in SimHub's Motion plugin; they were read from the installed
+plugin, not checked on screen):
 
-Roll and pitch are measured either way. Yaw is tried three times and then left out.
+1. Open the Motion profile used for DiRT Rally 2.0.
+2. Enable **Rear Traction loss to yaw** (short name "TL Yaw"), with its **Gain** above zero. By
+   default it copies the settings of **Rear Traction loss to roll**. This is the effect the
+   wizard's sideways slide drives. Its "Source algorithm" can stay on "Traction loss angle".
+3. **Yaw** (the car's heading) also answers, because the pretend car's heading swings with the
+   slide, but it washes back to centre; it needs a game that reports yaw.
+4. Both effects only exist when the rig's geometry has a yaw axis. A rig with a dedicated
+   traction-loss axis uses **Rear Traction loss** on the "Traction Loss Axis" instead.
+5. The effect's gain is multiplied by the category gains **Primary platform** and **Orientations
+   and accelerations**; neither may be zero.
+6. **Washout** does not have to be off. SimHub reports the rig position after washout, smoothing,
+   gains and axis limits, the same pose it sends to the actuators, so washout cannot make the
+   result wrong; it only makes the moves smaller, because it pulls the rig back towards centre.
+   With gentle settings the wizard's swinging test move gets through. "Yaw" has washout on by
+   default; the traction-loss effects have it off unless your profile switched it on. We recommend
+   turning Washout off on the effects you use for the test, and back on afterwards, if the Yaw row
+   stays small. The alternative is to answer "I'll start the test in my motion software" and complete
+   the moves with SimHub's manual control.
+7. Check the size. The test slide is about 10° of slip at 72 km/h. With SimHub's default **Motion
+   scaling** for traction loss (30° in > 10° out) that turns the rig about 3°. If the Yaw row stays
+   small, raise the output side or the gain for the test.
+
+In other motion software (FlyPT Mover), or with the Sim Racing Studio API: the yaw or
+traction-loss axis must be switched on and driven by the car's sideways slip, with limits, dead
+zones and smoothing loose enough for 3° or more of travel.
+
+If the Yaw row ends at "none found", go back and choose "I'll start the test in my motion
+software" to turn the rig yourself. Roll and pitch are measured either way. Yaw is tried three
+times and then left out.
+
+Does the profile's input / output scaling matter otherwise? Not for roll and pitch: the wizard
+raises its command until the rig reaches the test size, and the calibration solves how the
+reported angle relates to the real one. For yaw it decides whether the capped 10° slide is enough
+to move the rig at all, which is what step 7 is about.
 
 **If you run the test yourself** ("Yaw: step 2 of your test"): run your roll and pitch tests as
-usual. When the recording page says "Step 2 of 2: now run the yaw test", run your motion
-software's yaw or traction-loss test, or slowly move that axis's slider left and right by hand,
-3° or more, several times. The wizard waits a minute for it; **Solve now** leaves yaw out. The
-axis must be switched on in your motion software and its position must be part of the motion
-compensation output: if the Yaw row stays at "not yet" while the rig turns, it is not.
+usual. When the recording page says "Step 2 of 2: now run the yaw test", turn the rig
+slowly left and right, 3° or more, several times. SimHub's monitor has "Start roll test" and
+"Start pitch test" but no yaw test, and its "Quick axis test" covers pitch and roll only, so use
+SimHub's manual control (the simulated state dialog, which also has "Automated test cycles") on
+the yaw axis. Movement made there does reach the motion compensation output, and you complete
+each move yourself. The wizard waits a
+minute; **Solve now** leaves yaw out.
+
+If the Yaw row stays at "not yet" while the rig turns, yaw is not part of the motion compensation
+output. In SimHub, check the motion compensation filter settings: they have separate items for
+"Yaw", "Dedicated traction loss/dual traction loss Yaw" and "Dedicated Yaw". The monitor's own
+"Yaw", "Yaw (TL)" and "D. yaw" rows show what SimHub is producing.
 
 ### 4b. Safety — "The rig is about to move"
 

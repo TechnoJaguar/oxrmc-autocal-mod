@@ -1455,8 +1455,8 @@ void WizardCore::buildView() {
 		v.title = "How should the rig be moved?";
 		text("The rig has to tilt left/right and forward/back a few times, a few degrees is enough.");
 		choice(kChoice, "I'll start the test in my motion software",
-		       "SimHub: \"VR MC Monitor\", press \"Start roll test\", then \"Start pitch test\" (and a yaw test if your rig has that "
-		       "axis). Slowly moving the sliders by hand works too.");
+		       "SimHub: \"VR MC Monitor\", press \"Start roll test\", then \"Start pitch test\". Slowly moving the sliders by hand "
+		       "works too.");
 		choice(kChoice + 1, "Move the rig for me (as DiRT Rally 2.0)",
 		       "The wizard pretends to be the game. Select \"DiRT Rally 2.0\" as the game in SimHub or FlyPT Mover first.");
 		choice(kChoice + 2, "Move the rig for me (Sim Racing Studio)", "Uses the Sim Racing Studio telemetry API.");
@@ -1478,11 +1478,11 @@ void WizardCore::buildView() {
 			v.title = "Yaw: step 2 of your test";
 			text("You run the test in two steps. The page tells you when it is time for the second one.");
 			line(Line::Bullet, "Step 1: run your roll and pitch tests as usual.");
-			line(Line::Bullet, "Step 2: run a yaw test - use your motion software's yaw or traction-loss test, or slowly move that axis's "
-			                   "slider left and right by hand.");
+			line(Line::Bullet, "Step 2: turn the rig slowly left and right. SimHub's tests cover roll and pitch only: for yaw use its "
+			                   "manual control (the simulated state dialog).");
 			line(Line::Bullet, "Aim for 3\xC2\xB0 or more of turning, several times. The Yaw row on the page shows what arrives.");
-			line(Line::Bullet, "The axis must be switched on in your motion software, and its position must be part of the motion "
-			                   "compensation output. If the Yaw row stays at \"not yet\" while the rig turns, it is not.");
+			line(Line::Bullet, "Yaw row stays at \"not yet\" while the rig turns? Then yaw is not in the motion compensation output: "
+			                   "check the \"Yaw\" items in SimHub's motion compensation filter settings.");
 			v.status = {Line::Text, "The wizard waits a minute for the yaw test. Solve now leaves yaw out."};
 			button(kBack, "Back");
 			button(kPrimary, "Continue", true);
@@ -1490,11 +1490,19 @@ void WizardCore::buildView() {
 			v.title = "Yaw: get your motion profile ready";
 			text("After roll and pitch the wizard slides its pretend car sideways, by up to 10\xC2\xB0. The rig only turns if your motion "
 			     "profile uses that.");
-			line(Line::Bullet, motion_ == 1 ? "In your motion software, open the profile used for DiRT Rally 2.0."
-			                                : "In Sim Racing Studio, open the profile that the telemetry API drives.");
-			line(Line::Bullet, "The yaw or traction-loss axis must be switched on, and driven by traction loss (the car's sideways "
-			                   "slip / yaw angle) with a gain above zero.");
-			line(Line::Bullet, "Loosen limits, dead zones and heavy smoothing on that axis: the test move needs 3\xC2\xB0 or more of travel.");
+			if (motion_ == 1) {
+				line(Line::Bullet, "SimHub: in the Motion profile used for DiRT Rally 2.0, enable \"Rear Traction loss to yaw\" (or \"Yaw\") "
+				                   "with its Gain above zero. Both only exist if the rig's geometry has a yaw axis.");
+				line(Line::Bullet, "The test is about 10\xC2\xB0 of slip. With SimHub's default \"Motion scaling\" (30\xC2\xB0 > 10\xC2\xB0) the rig "
+				                   "turns about 3\xC2\xB0: raise the output if the Yaw row stays small.");
+				line(Line::Bullet, "Gentle \"Washout\" is fine. We recommend turning it off on those effects for the test (and back on "
+				                   "afterwards) if the Yaw row stays small: it pulls the rig back towards centre.");
+			} else {
+				line(Line::Bullet, "In Sim Racing Studio, open the profile that the telemetry API drives.");
+				line(Line::Bullet, "The yaw or traction-loss axis must be switched on, and driven by traction loss (the car's sideways "
+				                   "slip / yaw angle) with a gain above zero.");
+				line(Line::Bullet, "Loosen limits, dead zones and heavy smoothing on that axis: the test move needs 3\xC2\xB0 or more of travel.");
+			}
 			line(Line::Bullet, "If the Yaw row ends at \"none found\", go back and choose \"I'll start the test in my motion software\" "
 			                   "to run the yaw test yourself.");
 			v.status = {Line::Text, "Roll and pitch are measured either way. Yaw is tried three times, then left out."};
