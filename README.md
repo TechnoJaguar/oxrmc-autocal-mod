@@ -78,7 +78,7 @@ SteamVR headsets, so those runs had SteamVR as the OpenXR runtime.
 
 **Not available in this edition yet:**
 
-- A physical tracker on the rig as the reference, and the controller-on-the-seat calibration probe.
+- A physical tracker on the rig as the reference, and the controller calibration probe (a controller on the headrest or seat).
   The reference is rig telemetry only.
 - Anything drawn into a running game (status panel, pivot marker). The marker shows in the wizard;
   in a game, feedback comes from the audio cues and the desktop app.

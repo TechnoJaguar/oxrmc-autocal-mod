@@ -1379,8 +1379,9 @@ void WizardCore::buildView() {
 	case Page::Probe: {
 		v.step = 3;
 		v.title = "Want extra precision? (optional)";
-		text("Rest a controller on your seat (the part your body rides on, not the frame underneath) where it cannot slide and the "
-		     "base stations can see it. It then does the measuring instead of your head - a controller cannot wobble.");
+		text("Best: fix a controller or tracker to your headrest for this one test - it comes off again afterwards. On the seat "
+		     "is less accurate: it swings less there.");
+		text("Next best: your headset. It follows how the rig's motion really reaches your head, if you keep your head still.");
 		const bool fresh = probeFresh();
 		for (size_t i = 0; i < candidates_.size() && i < 3; ++i) {
 			const Candidate& c = candidates_[i];
@@ -1391,8 +1392,8 @@ void WizardCore::buildView() {
 			ch.title = std::string(c.deviceClass == 2 ? "Controller " : "Tracker ") + c.serial + (selected ? "  (selected)" : "");
 			ch.detail = !selected ? "Press to select it. Not sure which one it is? Select it, then pick it up."
 			                      : (!fresh ? "Not tracking - make sure it is switched on and the base stations can see it"
-			                                : (probeMoving_ ? "Tracking \xE2\x9C\x93 - moving: this is the one in your hand. Put it down on the rig."
-			                                                : "Tracking \xE2\x9C\x93 - lying still"));
+			                                : (probeMoving_ ? "Tracking \xE2\x9C\x93 - moving: this is the one in your hand. Put it in its place on the rig."
+			                                                : "Tracking \xE2\x9C\x93 - holding still"));
 			v.choices.push_back(ch);
 		}
 		if (candidates_.empty()) v.status = {Line::Pending, "No controller or tracker found. Switch one on, or skip this step."};
@@ -1407,8 +1408,9 @@ void WizardCore::buildView() {
 			v.choices.push_back(mark);
 		}
 		button(kBack, "Back");
-		button(kSecondary, "Skip - use my headset");
-		button(kPrimary, "Use this controller", true, !probeSerial_.empty() && fresh && !probeMoving_);
+		// Most people have no spare controller: the headset is the highlighted choice until a device has been selected here.
+		button(kSecondary, "Use my headset", probeSerial_.empty());
+		button(kPrimary, "Use this controller", !probeSerial_.empty(), !probeSerial_.empty() && fresh && !probeMoving_);
 		break;
 	}
 	case Page::Motion:
@@ -1689,7 +1691,7 @@ void WizardCore::buildView() {
 				line(Line::Warn, "The next try moves the rig at half speed. It takes longer, but the moves are gentler and it is easier "
 				                 "to keep your head still.");
 			else if (failure == SolveFailure::Inconsistent && !probeUsed_ && failureLog_.size() >= 2)
-				line(Line::Bullet, "Still not working? A controller resting on the seat can do the measuring instead of your head: press "
+				line(Line::Bullet, "Still not working? A controller fixed to the headrest can do the measuring instead of your head: press "
 				                   "\"Change how the rig is moved\", then Back.");
 			else if (failure == SolveFailure::Inconsistent && !usingSender() && !probeUsed_)
 				line(Line::Bullet, "If the rig throws your head about, run the test more slowly or with smaller moves in your motion software.");

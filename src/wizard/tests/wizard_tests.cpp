@@ -873,7 +873,7 @@ void testProbePage() {
 	for (const Choice& c : h.view().choices) onlyReal = onlyReal && !contains(c.title, "LHB-") && !contains(c.title, "Virtual");
 	check(h.core->page() == Page::Probe && onlyReal && contains(h.view().choices[0].title, "Tracker DEMO-TRACKER") && contains(h.view().choices[1].title, "Controller DEMO-CTRL"),
 	      "probe page lists real controllers / trackers only (%zu), not base stations or virtual devices", h.view().choices.size());
-	check(!h.buttonEnabled(kPrimary) && h.buttonEnabled(kSecondary) && contains(h.allText(), "the part your body rides on"),
+	check(!h.buttonEnabled(kPrimary) && h.buttonEnabled(kSecondary) && contains(h.allText(), "headrest") && contains(h.allText(), "for this one test") && contains(h.allText(), "On the seat is less accurate") && contains(h.allText(), "Next best: your headset"),
 	      "nothing selected: only Skip is possible; the text asks for the SEAT");
 	h.link.probeHeld = true;
 	h.click(kChoice + 1);
@@ -882,9 +882,9 @@ void testProbePage() {
 	      "selected controller is picked up: shown as tracking and moving (\"%s\"), cannot be confirmed while moving", h.view().choices[1].detail.c_str());
 	h.link.probeHeld = false;
 	h.run(2.5, [] { return false; });
-	check(contains(h.view().choices[1].detail, "lying still") && h.buttonEnabled(kPrimary) && h.view().choices.size() == 3 && h.view().choices[2].id == kExtra &&
+	check(contains(h.view().choices[1].detail, "holding still") && h.buttonEnabled(kPrimary) && h.view().choices.size() == 3 && h.view().choices[2].id == kExtra &&
 	      h.view().choices[2].enabled,
-	      "put down: lying still, can be used / seat base can be marked");
+	      "put down: holding still, can be used / seat base can be marked");
 	h.click(kExtra);
 	check(contains(h.view().choices[2].title, "Seat base marked"), "seat base marked from the controller's position");
 	h.link.probeTracking = false;
@@ -1221,7 +1221,7 @@ void testFailureReport() {
 	check(h.sender.starts == 2 && std::fabs(h.sender.config().speed - 0.5) < 1e-9, "... and the next try does run at half speed");
 	const bool second = h.toPage(Page::Result, 200);
 	check(second && contains(h.view().title, "(attempt 2)") && contains(h.allText(), "Attempt 1: the rig's movement explained only 31 %") &&
-	      contains(h.allText(), "A controller resting on the seat") && !contains(h.allText(), "next try moves the rig at half speed"),
+	      contains(h.allText(), "A controller fixed to the headrest") && !contains(h.allText(), "next try moves the rig at half speed"),
 	      "second rejection: counted, the earlier attempt is listed with its reason, and the controller is suggested");
 	h.click(kPrimary);
 	const bool third = h.toPage(Page::Result, 200);

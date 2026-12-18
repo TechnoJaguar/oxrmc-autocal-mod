@@ -48,7 +48,7 @@ It is the same software as the SteamVR edition with a different way into the pic
 | Desktop app, `ovrmc-ctl` | yes | yes, while a game or the wizard runs |
 | Compensating controllers | yes | yes (`compensate_controllers`), for games that locate them in a world space |
 | Physical tracker on the rig as the reference | yes | **no** |
-| Controller resting on the seat as the calibration probe | yes | **no** |
+| Controller on the headrest or seat as the calibration probe | yes | **no** |
 | Status panel inside the running game (dashboard tab) | yes | **no**; audio cues and the desktop app instead |
 | Screen correction for monitors (`ovrmc-screen`) | yes | yes, the same program |
 

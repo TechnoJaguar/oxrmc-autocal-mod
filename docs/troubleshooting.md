@@ -188,7 +188,7 @@ A result that solves but is poor ("Not quite there yet", 5 mm or more):
 
 - Record again with larger moves. Accuracy is roughly head wobble divided by rig angle.
 - Press your head against the headrest.
-- Use the controller probe.
+- Use the controller probe, fixed to the headrest if you can.
 - Heed the "could not be measured" lines on the result page: a pivot height needs roll or pitch,
   left/right needs roll, front/back needs pitch.
 

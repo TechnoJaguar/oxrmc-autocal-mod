@@ -151,8 +151,9 @@ is roughly (head wobble) / (rig angle). A steady head and larger test moves both
 
 ### 3c. Controller probe — "Want extra precision? (optional)"
 
-See [Using a controller as a probe](#using-a-controller-as-a-probe) below. **Skip - use my
-headset** is the normal choice.
+See [Using a controller as a probe](#using-a-controller-as-a-probe) below. **Use my headset** is
+the normal choice and the highlighted button; **Use this controller** takes over the highlight
+once you select a controller or tracker in the list.
 
 ### 4. Motion — "How should the rig be moved?"
 
@@ -313,7 +314,7 @@ with their reasons. The four reasons are listed in
 When the headset did not follow the rig and the built-in sender is moving it, the page adds "The
 next try moves the rig at half speed. It takes longer, but the moves are gentler and it is easier
 to keep your head still", and **Record again** does that. After two such rejections it suggests
-letting a controller on the seat do the measuring (step 3b).
+letting a controller on the headrest or the seat do the measuring (step 3b).
 
 ### 6b. "One question"
 
@@ -378,17 +379,44 @@ no longer tracked, so the rig was brought back to rest."
 
 ## Using a controller as a probe
 
-The headset sits on a head, and a head wobbles. A controller lying on the seat does not. On the
+The headset sits on a head, and a head wobbles. A controller fixed to the seat does not. On the
 probe page you can let a controller (or a spare tracker) do the measuring.
 
-1. Rest the controller on your seat: the part your body rides on, not the frame underneath. It
-   must not slide, and the base stations must see it.
+**It is a one-time test.** The controller or tracker only has to be on the rig while the wizard
+records and checks, a few minutes in all. Take it off again afterwards: nothing has to stay
+mounted for daily use, and the result is kept until you run the wizard again.
+
+**Where to put it.** The best place is the headrest or the top of the seat back, strapped or
+taped so that it cannot shift or rattle:
+
+- It is far from the rig's pivot, so it swings further for the same tilt. Tracking noise is then
+  a smaller part of what it measures, and the pivot and gains come out more accurately.
+- It rides on the part that carries your head. If the seat back flexes against the seat base, the
+  headrest shows the movement your head actually gets.
+
+**Next best: your headset.** If you cannot fix a controller to the headrest, skip the probe and
+measure with the headset. It measures at your head itself, so the result follows how the rig's
+motion physically reaches your head through the seat and your body. The price is that you have
+to keep your head still against the headrest; your own head movement is what makes a headset
+recording fail.
+
+**Acceptable, but less accurate: a controller on the seat.** Rest it on the part your body rides
+on, not the frame underneath. It cannot wobble, but the result is less accurate for two reasons:
+
+- Low on the seat it is close to the pivot, so it moves only a little when the rig tilts.
+  Tracking noise is then a larger part of what it measures, and the pivot and gains are pinned
+  down less precisely.
+- It does not see what the seat back and headrest do. If they flex against the seat base, that
+  movement reaches your head but not the controller.
+
+1. Fix the controller to the headrest, or rest it on your seat. It must not shift, and the base
+   stations must see it.
 2. Select it in the list. Not sure which one it is? Select it and pick it up: the entry shows
    "moving: this is the one in your hand".
 3. Optional: touch the controller to the middle of your seat base and press **Mark my seat base**.
    The result page then tells you how far the solved reference point is from that mark.
 4. Put the controller where it will stay and press **Use this controller**. The button is enabled
-   when the controller is tracked and lying still.
+   when the controller is tracked and holding still.
 
 During the recording the page reads "The controller is measuring - you do not need to hold your
 head still." If the controller loses tracking the recording pauses until it is visible again.
