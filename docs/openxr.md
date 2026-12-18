@@ -147,7 +147,9 @@ Files in `%LOCALAPPDATA%\OXRMC-AutoCal`:
 ## Troubleshooting
 
 Start with `%LOCALAPPDATA%\OXRMC-AutoCal\layer.log`. Its first lines name the program, the runtime
-and the tracking space.
+and the tracking space. Each automatic calibration leaves one line there, "Automatic calibration
+attempt N …", with the outcome, the reason and the figures behind it; it reads the same as in the
+SteamVR edition's `driver.log`, see [troubleshooting.md](troubleshooting.md#calibration-failed).
 
 | Symptom | Cause and fix |
 |---|---|

@@ -259,7 +259,22 @@ int main() {
 	      "the layer sees the runtime and its time conversion");
 	check(log.find("passive") == std::string::npos && log.find("[E]") == std::string::npos && log.find("ERROR") == std::string::npos,
 	      "no errors in the layer's log");
+	{
+		// one line per calibration attempt, with the figures needed to judge it from a user's log
+		const size_t at = log.find("Automatic calibration attempt 1 (measured with the headset): solved |");
+		const std::string line = at == std::string::npos ? "" : log.substr(at, log.find('\n', at) - at);
+		check(line.find("explained") != std::string::npos && line.find("samples in") != std::string::npos,
+		      "layer.log has one line about the calibration attempt: \"%s\"", line.c_str());
+	}
+	// The simulated rig moves the instant it is reported (solved latency about 0): there is no reaction time to hide
+	// the default filter's delay in, so the wizard must have switched its default filter off again.
+	check(r["attempts"] == "1" && r["failedAttempts"] == "0" && r["filter"] == "0",
+	      "one attempt, none rejected, and the default vibration filter switched off for a rig without reaction time "
+	      "(attempts=%s failedAttempts=%s filter=%s)", r["attempts"].c_str(), r["failedAttempts"].c_str(), r["filter"].c_str());
 	const std::string ini = readFile(work / L"OXRMC-AutoCal.ini");
+	check(ini.find("[input_stabilizer]") != std::string::npos &&
+	      (ini.find("enabled = 0", ini.find("[input_stabilizer]")) != std::string::npos || ini.find("enabled=0", ini.find("[input_stabilizer]")) != std::string::npos),
+	      "the ini records the vibration filter as off");
 	check(ini.find("wizard_completed = 1") != std::string::npos || ini.find("wizard_completed=1") != std::string::npos,
 	      "the ini records the completed setup");
 
