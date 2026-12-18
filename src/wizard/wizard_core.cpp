@@ -86,6 +86,7 @@ const char* pageName(Page page) {
 	case Page::Home: return "home";
 	case Page::Filters: return "filters";
 	case Page::Options: return "options";
+	case Page::Yaw: return "yaw";
 	case Page::Closed: return "closed";
 	}
 	return "?";
@@ -481,14 +482,41 @@ void WizardCore::click(int id) {
 	case Page::Motion:
 		if (id == kBack) go(Page::Probe);
 		if (id == kExtra) go(Page::Options);
-		if (id == kChoice) {
-			motion_ = 0;
-			beginRecording();
-		} else if (id == kChoice + 1 || id == kChoice + 2) {
+		if (id == kChoice || id == kChoice + 1 || id == kChoice + 2) {
 			motion_ = id - kChoice;
-			go(Page::Safety);
+			if (opt_.askYaw && !opt_.noYawTest) {
+				yawExplain_ = false;
+				go(Page::Yaw);
+			} else {
+				yaw_ = motion_ != 0 && !opt_.noYawTest; // not asked: the built-in sender simply tries the axis
+				if (motion_ == 0) beginRecording();
+				else go(Page::Safety);
+			}
 		}
 		break;
+	case Page::Yaw: {
+		bool proceed = false;
+		if (id == kBack) {
+			if (yawExplain_) {
+				yawExplain_ = false;
+				go(Page::Yaw); // back to the question
+			} else go(Page::Motion);
+		} else if (!yawExplain_ && id == kChoice) {
+			yaw_ = false;
+			proceed = true;
+		} else if (!yawExplain_ && id == kChoice + 1) {
+			yaw_ = true;
+			yawExplain_ = true; // how to get the yaw part to work, before anything moves
+			go(Page::Yaw);
+		} else if (yawExplain_ && id == kPrimary) {
+			proceed = true;
+		}
+		if (proceed) {
+			if (motion_ == 0) beginRecording();
+			else go(Page::Safety);
+		}
+		break;
+	}
 	case Page::Options: {
 		auto nudge = [](double value, bool up, double step, double lo, double hi) {
 			const double next = std::round((value + (up ? step : -step)) / step) * step;
@@ -818,7 +846,7 @@ SenderConfig WizardCore::senderConfig(bool verification) const {
 	config.targetDeg = testDeg_;
 	config.rateHz = opt_.senderRateHz;
 	config.speed = slow_ ? 0.5 : 1.0;
-	config.yaw = !opt_.noYawTest;
+	config.yaw = yaw_ && !opt_.noYawTest;
 	config.combinedFirst = verification;
 	return config;
 }
@@ -858,6 +886,7 @@ void WizardCore::tickRecording() {
 			}
 			warmup_ = usingSender();
 			recordStart_ = now_;
+			bothSince_ = -1;
 			live_.clear();
 			liveSeen_ = settled_ = false;
 			headMovingSince_ = -1;
@@ -944,7 +973,11 @@ void WizardCore::tickRecording() {
 			const bool gate = ready && both && big;
 			const bool done = liveSeen_ ? (settled_ && a.duration >= opt_.settleMinSeconds) || a.duration >= opt_.settleTimeoutSeconds
 			                            : a.duration >= opt_.recordBothSeconds;
-			enough = (gate && done) || (ready && a.duration >= opt_.recordOneSeconds);
+			// Yaw is the second step on a rig that has the axis: the user runs a yaw test after roll and pitch. Wait
+			// for it; "Solve now" leaves yaw out.
+			if (both && bothSince_ < 0) bothSince_ = now_;
+			const bool yawWait = yaw_ && both && !(a.flags & kAutocalYawExcited) && now_ - bothSince_ < opt_.yawWaitSeconds;
+			enough = !yawWait && ((gate && done) || (ready && a.duration >= opt_.recordOneSeconds));
 		}
 		if (enough || (solveNow_ && a.samples > 0)) {
 			stopMotion();
@@ -1218,6 +1251,10 @@ void WizardCore::tickAuto() {
 		}
 		break;
 	case Page::Options: click(kBack); break;
+	case Page::Yaw:
+		if (yawExplain_) click(kPrimary);
+		else click(kChoice + ((opt_.autoYaw < 0 ? motion_ != 0 : opt_.autoYaw > 0) ? 1 : 0));
+		break;
 	case Page::Safety: click(kPrimary); break;
 	case Page::Result:
 		if (autocalState() == AutocalState::Solved) click(kPrimary);
@@ -1428,6 +1465,43 @@ void WizardCore::buildView() {
 		button(kBack, "Back");
 		button(kExtra, "Test options");
 		break;
+	case Page::Yaw:
+		v.step = 4;
+		if (!yawExplain_) {
+			v.title = "Can your rig turn (yaw)?";
+			text("Some rigs turn left and right as well as tilting: a yaw axis, or a traction-loss axis that swings the rear sideways. "
+			     "If yours does, yaw is calibrated as a second step after roll and pitch.");
+			choice(kChoice, "No - my rig only tilts", "Roll and pitch only. Yaw is left out of the test.");
+			choice(kChoice + 1, "Yes - it has a yaw or traction-loss axis", "Next: how to make sure the rig accepts the yaw move.");
+			button(kBack, "Back");
+		} else if (motion_ == 0) {
+			v.title = "Yaw: step 2 of your test";
+			text("You run the test in two steps. The page tells you when it is time for the second one.");
+			line(Line::Bullet, "Step 1: run your roll and pitch tests as usual.");
+			line(Line::Bullet, "Step 2: run a yaw test - use your motion software's yaw or traction-loss test, or slowly move that axis's "
+			                   "slider left and right by hand.");
+			line(Line::Bullet, "Aim for 3\xC2\xB0 or more of turning, several times. The Yaw row on the page shows what arrives.");
+			line(Line::Bullet, "The axis must be switched on in your motion software, and its position must be part of the motion "
+			                   "compensation output. If the Yaw row stays at \"not yet\" while the rig turns, it is not.");
+			v.status = {Line::Text, "The wizard waits a minute for the yaw test. Solve now leaves yaw out."};
+			button(kBack, "Back");
+			button(kPrimary, "Continue", true);
+		} else {
+			v.title = "Yaw: get your motion profile ready";
+			text("After roll and pitch the wizard slides its pretend car sideways, by up to 10\xC2\xB0. The rig only turns if your motion "
+			     "profile uses that.");
+			line(Line::Bullet, motion_ == 1 ? "In your motion software, open the profile used for DiRT Rally 2.0."
+			                                : "In Sim Racing Studio, open the profile that the telemetry API drives.");
+			line(Line::Bullet, "The yaw or traction-loss axis must be switched on, and driven by traction loss (the car's sideways "
+			                   "slip / yaw angle) with a gain above zero.");
+			line(Line::Bullet, "Loosen limits, dead zones and heavy smoothing on that axis: the test move needs 3\xC2\xB0 or more of travel.");
+			line(Line::Bullet, "If the Yaw row ends at \"none found\", go back and choose \"I'll start the test in my motion software\" "
+			                   "to run the yaw test yourself.");
+			v.status = {Line::Text, "Roll and pitch are measured either way. Yaw is tried three times, then left out."};
+			button(kBack, "Back");
+			button(kPrimary, "Continue", true);
+		}
+		break;
 	case Page::Options: {
 		v.step = 4;
 		v.title = "Test options";
@@ -1541,19 +1615,29 @@ void WizardCore::buildView() {
 			text(std::string("Both directions are recorded, but the moves are small.") + rest);
 			v.status = {Line::Warn, fmt("Bigger moves give a more accurate result: %.0f\xC2\xB0 or more of roll and pitch is ideal. "
 			                            "Run the tests again with a larger amplitude, or simply wait - it continues by itself.", opt_.goodRangeDeg)};
+		} else if (yaw_ && !(a.flags & kAutocalYawExcited)) {
+			const double left = bothSince_ < 0 ? 0.0 : opt_.yawWaitSeconds - (now_ - bothSince_);
+			text(std::string("Step 2 of 2: now run the yaw test.") +
+			     (left > 0.5 ? fmt(" Solve now leaves yaw out (waiting %.0f s).", left) : std::string()) + rest);
 		} else {
-			text(std::string("Both directions are recorded. Collecting a little more data.") + rest);
+			text(std::string(yaw_ ? "Roll, pitch and yaw are recorded. Collecting a little more data."
+			                      : "Both directions are recorded. Collecting a little more data.") + rest);
 		}
 		const bool counting = phase_ == 4 || phase_ == 6;
 		const char* names[3] = {"Yaw (turning)", "Roll (left / right tilt)", "Pitch (forward / back tilt)"};
 		const uint32_t bits[3] = {kAutocalYawExcited, kAutocalRollExcited, kAutocalPitchExcited};
 		for (int order : {2, 1, 0}) {
 			if (counting) break;
-			if (order == 0 && !(capturing && a.range[3] >= 0.5)) continue; // yaw: only shown when the rig actually turns
+			if (order == 0 && !yaw_ && !(capturing && a.range[3] >= 0.5)) continue; // no yaw axis: only shown if the rig turns anyway
 			Bar b;
 			b.label = names[order];
 			const double range = capturing ? a.range[3 + order] : 0.0;
 			b.value = fmt("%.1f\xC2\xB0", range);
+			if (order == 0 && range < 0.5) {
+				// A rig with a yaw axis: the row is there from the start, so that nobody has to wonder whether yaw is part of the test.
+				const SenderSnapshot s = usingSender() ? sender_.snapshot() : SenderSnapshot{};
+				b.value = usingSender() && s.yawTried && !s.yawAxis ? "none found" : "not yet";
+			}
 			b.fraction = range / 4.0;
 			b.done = capturing && (a.flags & bits[order]) != 0;
 			v.bars.push_back(b);
@@ -1598,7 +1682,7 @@ void WizardCore::buildView() {
 		travel.value = fmt("%.0f mm", capturing ? a.hmdTravel * 1000.0 : 0.0);
 		travel.fraction = capturing ? a.hmdTravel / 0.03 : 0.0;
 		travel.done = travel.fraction >= 1.0;
-		if (!counting) v.bars.push_back(travel);
+		if (!counting && !(yaw_ && live && headKnown())) v.bars.push_back(travel);
 		Bar time;
 		const bool smallMoves = !usingSender() && pitch && roll && (a.range[4] < opt_.goodRangeDeg || a.range[5] < opt_.goodRangeDeg);
 		const double need = pace() * (liveSeen_ && !smallMoves && pitch && roll ? opt_.settleTimeoutSeconds
@@ -1665,6 +1749,14 @@ void WizardCore::buildView() {
 			}
 			if (!probeUsed_)
 				line(Line::Bullet, "Left / right check: the reference point is " + lateralWords(a.offsetRight, a.offsetYaw, "you looked during the test"));
+			if (a.flags & (kAutocalYawExcited | (1u << (kAutocalGainShift + 3))))
+				line(Line::Ok, a.range[3] >= 0.5 ? fmt("Yaw was measured too: the rig turned %.1f\xC2\xB0 in the test", a.range[3])
+				                                 : std::string("Yaw was measured too"));
+			else if (yaw_ && usingSender())
+				line(Line::Warn, "Yaw was not measured: the rig did not turn on the yaw move. Check the yaw axis in your motion profile "
+				                 "(Record again > Cancel shows how), or run a yaw test in your motion software.");
+			else if (yaw_)
+				line(Line::Warn, "Yaw was not measured: the rig did not turn. Press Record again and run the yaw test after roll and pitch.");
 			if (!filterNote_.empty()) line(Line::Bullet, filterNote_);
 			if (a.latencyMs > 5.0) line(Line::Ok, fmt("The rig reacts %.0f ms after it is reported - the compensation waits for it", a.latencyMs));
 			else if (a.latencyMs < -5.0) line(Line::Ok, fmt("The rig position is reported %.0f ms late - the compensation predicts ahead", -a.latencyMs));

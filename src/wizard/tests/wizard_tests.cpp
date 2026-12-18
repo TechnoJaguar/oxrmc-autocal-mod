@@ -102,6 +102,8 @@ private:
 	SenderSnapshot snap_;
 };
 
+bool g_askYaw = false; // the "Can your rig turn?" page has its own test; the other flows go straight on, as before it existed
+
 struct Harness {
 	double t = 0;
 	DemoLink link;
@@ -112,7 +114,9 @@ struct Harness {
 
 	explicit Harness(const WizardOptions& options = WizardOptions{}, const RigConfig& rig = RigConfig{}) : link(rig) {
 		env.probeSource = [this](TrackerType type) { return link.telemetryLive && type == TrackerType::Srs; };
-		core = std::make_unique<WizardCore>(link, sender, options, env);
+		WizardOptions o = options;
+		o.askYaw = g_askYaw;
+		core = std::make_unique<WizardCore>(link, sender, o, env);
 	}
 	void step() {
 		t += 0.05;
@@ -408,7 +412,8 @@ void testManualSenderFlow() {
 	check(digits == "321" && h.sender.starts == 0, "countdown shows 3, 2, 1 and the sender is still not started after 2.5 s");
 	check(h.run(2, [&] { return h.sender.starts == 1 && h.link.autocalState() == AutocalState::Capturing; }) && h.view().big.empty(),
 	      "countdown over: recording starts and the sender runs (DiRT protocol: %d)", h.sender.config().protocol == SenderProtocol::Dirt);
-	check(h.view().handsFree && h.view().bars.size() == 4, "recording page: hands-free, live bars for pitch / roll / headset / time (yaw only if the rig turns)");
+	check(h.view().handsFree && h.view().bars.size() == 5 && h.view().bars[2].label == "Yaw (turning)" && h.view().bars[2].value == "not yet",
+	      "recording page: hands-free, live bars for pitch / roll / yaw / headset / time; yaw is always listed (\"%s\")", h.view().bars.size() > 2 ? h.view().bars[2].value.c_str() : "");
 	h.run(3, [] { return false; });
 	check(contains(h.view().title, "Warming up") && h.link.recordingStarts == 1, "sender still ramping up: page says warming up, nothing is solved yet");
 	const double warmStart = h.t;
@@ -833,7 +838,8 @@ void testPivotWording() {
 	      "the telemetry reference point is a secondary, explained line");
 	check(contains(text, "Left / right check: the reference point is 1 cm to the right of your head, facing 2\xC2\xB0 to the right of where you looked during the test"),
 	      "left / right sanity line in words");
-	check(sawLive && sawSettling && h.t > 14 && h.t < 34, "live estimate shown while recording (\"Pivot so far\", \"Settling...\"); solved on convergence at t = %.0f s", h.t);
+	check(sawLive && sawSettling && h.t > 14 && h.t < 34 && !contains(text, "Yaw was"),
+	      "live estimate shown while recording (\"Pivot so far\", \"Settling...\"); solved on convergence at t = %.0f s; no word about yaw on a rig without it", h.t);
 	check(h.core->summary().pivotValid && std::fabs(h.core->summary().pivotDown - 46.7) < 0.01 && std::fabs(h.core->summary().offsetDown - 135.7) < 0.01 &&
 	      contains(h.core->reportLine(), " pivot=-22.66,46.70,1.20 pivotValid=1"),
 	      "summary / report carry both points");
@@ -1260,6 +1266,97 @@ void testFailureReport() {
 	      "physical tracker: each failed calibration is counted with its reason (\"%s\")", ph.view().status.text.c_str());
 }
 
+// "Can your rig turn?": asked after the motion choice. No -> yaw is nowhere; yes -> a how-to page, then yaw is step 2.
+void testYawQuestion() {
+	std::printf("\n-- yaw question --\n");
+	g_askYaw = true;
+	auto toMotion = [](Harness& h) {
+		h.run(1, [] { return false; });
+		h.click(kPrimary);
+		h.run(1, [] { return false; });
+		h.click(kChoice); // Sim Racing Studio telemetry
+		h.toPage(Page::Posture);
+		h.click(kPrimary);
+		if (h.core->page() == Page::Probe) h.click(kSecondary);
+		return h.core->page() == Page::Motion;
+	};
+	{ // own motion software, no yaw axis
+		Harness h;
+		h.externalMotion = true;
+		check(toMotion(h), "reached the motion page");
+		h.click(kChoice);
+		check(h.core->page() == Page::Yaw && contains(h.view().title, "Can your rig turn") && h.view().choices.size() == 2 && h.link.recordingStarts == 0,
+		      "motion choice -> \"%s\", nothing started yet", h.view().title.c_str());
+		h.click(kChoice);
+		check(h.core->page() == Page::Recording, "No -> recording starts");
+		h.run(8, [] { return false; });
+		bool yawRow = false;
+		for (const Bar& b : h.view().bars) yawRow = yawRow || b.label == "Yaw (turning)";
+		check(!yawRow, "no yaw axis: no yaw row on the recording page");
+		check(h.toPage(Page::Result, 60) && h.t < 45 && !contains(h.allText(), "Yaw was"), "no yaw axis: solved without waiting for yaw (t = %.0f s), no yaw line", h.t);
+	}
+	RigConfig yawRig;
+	yawRig.yawDegPerDeg = 0.8;
+	{ // own motion software, rig with a yaw axis: step 2
+		Harness h(WizardOptions{}, yawRig);
+		h.externalMotion = true;
+		toMotion(h);
+		h.click(kChoice);
+		h.click(kChoice + 1);
+		check(h.core->page() == Page::Yaw && contains(h.view().title, "step 2 of your test") && contains(h.allText(), "Step 2: run a yaw test") && h.link.recordingStarts == 0,
+		      "Yes -> how the yaw step works with your own motion software (\"%s\")", h.view().title.c_str());
+		h.click(kBack);
+		check(h.core->page() == Page::Yaw && contains(h.view().title, "Can your rig turn"), "Back returns to the question");
+		h.click(kChoice + 1);
+		h.click(kPrimary);
+		check(h.core->page() == Page::Recording, "Continue -> recording starts");
+		h.run(4, [] { return false; });
+		check(h.view().bars.size() > 2 && h.view().bars[2].label == "Yaw (turning)" && h.view().bars[2].value == "not yet", "yaw row is there from the start: \"not yet\"");
+		bool sawStep2 = false;
+		const bool solved = h.run(120, [&] {
+			if (h.core->page() == Page::Recording && contains(h.allText(), "Step 2 of 2: now run the yaw test")) sawStep2 = true;
+			return h.core->page() == Page::Result;
+		});
+		check(solved && sawStep2 && contains(h.allText(), "Yaw was measured too"), "step 2 is announced, the yaw test is waited for and the result says so (t = %.0f s)", h.t);
+	}
+	{ // own motion software, the user says yes but never runs a yaw test
+		Harness h;
+		h.externalMotion = true;
+		toMotion(h);
+		h.click(kChoice);
+		h.click(kChoice + 1);
+		h.click(kPrimary);
+		const double start = h.t;
+		check(h.toPage(Page::Result, 150) && h.t - start > 60 && contains(h.allText(), "Yaw was not measured: the rig did not turn"),
+		      "yaw promised but never run: waits a minute, then solves and says that yaw is missing (%.0f s)", h.t - start);
+	}
+	{ // the wizard moves the rig: profile advice first, then the safety page
+		Harness h(WizardOptions{}, yawRig);
+		toMotion(h);
+		h.click(kChoice + 1);
+		check(h.core->page() == Page::Yaw, "\"Move the rig for me\" -> the yaw question comes before the safety page");
+		h.click(kChoice + 1);
+		check(contains(h.view().title, "motion profile") && contains(h.allText(), "DiRT Rally 2.0") && contains(h.allText(), "traction loss") && h.sender.starts == 0,
+		      "Yes -> what the motion profile needs for the yaw move; nothing moves yet");
+		h.click(kPrimary);
+		check(h.core->page() == Page::Safety, "Continue -> safety page");
+		h.click(kPrimary);
+		h.run(6, [&] { return h.sender.starts == 1; });
+		check(h.sender.starts == 1 && h.sender.config().yaw, "the sender is told to try yaw");
+	}
+	{ // the wizard moves the rig, no yaw axis: the yaw move is not even tried
+		Harness h;
+		toMotion(h);
+		h.click(kChoice + 1);
+		h.click(kChoice);
+		check(h.core->page() == Page::Safety, "No -> straight to the safety page");
+		h.click(kPrimary);
+		h.run(6, [&] { return h.sender.starts == 1; });
+		check(h.sender.starts == 1 && !h.sender.config().yaw, "no yaw axis: the sender leaves the yaw move out");
+	}
+	g_askYaw = false;
+}
+
 void testHeadMovement() {
 	// a steady head: shown, no warning
 	Harness h;
@@ -1580,6 +1677,7 @@ int main() {
 	testDefaultFilterFitsTheRig();
 	testFailureReport();
 	testHeadMovement();
+	testYawQuestion();
 	testNoMovementHint();
 	testPhysicalPath();
 	testCloseWhileMoving();

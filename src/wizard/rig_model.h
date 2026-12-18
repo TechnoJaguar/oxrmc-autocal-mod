@@ -50,7 +50,7 @@ struct RigConfig {
 	double degPerDeg = 0.7;                        // SRS API packets: from the car's roll / pitch angle
 	double yawDegPerDeg = 0.0;                     // rig yaw per degree of the car's heading / slip angle; 0 = the rig has no yaw axis
 	bool invertRoll = false, invertPitch = false;
-	double selfTestRollDeg = 5.0, selfTestPitchDeg = 4.0;
+	double selfTestRollDeg = 5.0, selfTestPitchDeg = 4.0, selfTestYawDeg = 4.0; // the yaw test only runs on a rig with a yaw axis
 	// SimHub-style telemetry: the motion software reports the movement of a reference point (e.g. the
 	// seat base) that is NOT the physical pivot, i.e. translations coupled to the rotations. Position
 	// of that point relative to the pivot, rig frame, metres. Zero = telemetry referenced to the pivot.
@@ -153,9 +153,10 @@ private:
 			std::lock_guard lock(mutex_);
 			if (selfTest_) {
 				if (selfTestStart_ < 0) selfTestStart_ = time_;
-				const double t = std::fmod(time_ - selfTestStart_, 26.0);
+				const double t = std::fmod(time_ - selfTestStart_, cfg_.yawDegPerDeg != 0 ? 38.0 : 26.0);
 				targetRoll = cfg_.selfTestRollDeg * fade(t, 10.0, 1.5) * std::sin(2 * kPi * 0.3 * t);
 				targetPitch = cfg_.selfTestPitchDeg * fade(t - 12.0, 10.0, 1.5) * std::sin(2 * kPi * 0.25 * (t - 12.0));
+				if (cfg_.yawDegPerDeg != 0) targetYaw = cfg_.selfTestYawDeg * fade(t - 24.0, 10.0, 1.5) * std::sin(2 * kPi * 0.25 * (t - 24.0));
 			}
 			if (haveCommand_) {
 				commandAge_ += kStep;

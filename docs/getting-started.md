@@ -169,7 +169,7 @@ The rig has to tilt left/right and forward/back a few times. A few degrees is en
 | "Move the rig for me (as DiRT Rally 2.0)" | The wizard sends DiRT Rally 2.0 UDP telemetry to `127.0.0.1:20777`. Select "DiRT Rally 2.0" as the game in SimHub or FlyPT Mover first. |
 | "Move the rig for me (Sim Racing Studio)" | The wizard sends Sim Racing Studio API packets to `127.0.0.1:33001`. |
 
-The two "for me" choices lead to a safety page first.
+Every choice leads to the yaw question next; the two "for me" choices then show a safety page.
 
 The line above the buttons shows the test options, for example "Test options: vibration filter on
 (50 %) · test moves of 5.0° at normal speed". **Test options** opens a page to change them:
@@ -185,6 +185,42 @@ The line above the buttons shows the test options, for example "Test options: vi
 
 > "Move the rig for me (as DiRT Rally 2.0)" has been tested on a real rig through SimHub. The Sim
 > Racing Studio mode has only run against the simulator.
+
+### 4a. Yaw — "Can your rig turn (yaw)?"
+
+<img src="images/wizard-yaw.png" alt="The yaw question" width="600">
+
+Some rigs turn left and right as well as tilting: a yaw axis, or a traction-loss axis that swings
+the rear sideways. Yaw is one of the most visible things to get right, so the wizard asks.
+
+| Answer | What happens |
+|---|---|
+| "No - my rig only tilts" | Roll and pitch only. There is no yaw row, no yaw move and no waiting for one. |
+| "Yes - it has a yaw or traction-loss axis" | Yaw is calibrated as a second step after roll and pitch. A page first explains how to make sure the rig accepts the yaw move; **Continue** goes on. |
+
+<img src="images/wizard-yaw-setup.png" alt="How to get the motion profile ready for the yaw move" width="600">
+
+**If the wizard moves the rig** ("Yaw: get your motion profile ready"): after roll and pitch the
+wizard slides its pretend car sideways, by up to 10° of slip angle. The rig only turns if your
+motion profile uses that:
+
+1. In your motion software, open the profile used for DiRT Rally 2.0 (or the one the Sim Racing
+   Studio API drives).
+2. The yaw or traction-loss axis must be switched on, and driven by traction loss (the car's
+   sideways slip / yaw angle) with a gain above zero.
+3. Loosen limits, dead zones and heavy smoothing on that axis: the test move needs 3° or more of
+   travel.
+4. If the Yaw row ends at "none found", go back and choose "I'll start the test in my motion
+   software" to run the yaw test yourself.
+
+Roll and pitch are measured either way. Yaw is tried three times and then left out.
+
+**If you run the test yourself** ("Yaw: step 2 of your test"): run your roll and pitch tests as
+usual. When the recording page says "Step 2 of 2: now run the yaw test", run your motion
+software's yaw or traction-loss test, or slowly move that axis's slider left and right by hand,
+3° or more, several times. The wizard waits a minute for it; **Solve now** leaves yaw out. The
+axis must be switched on in your motion software and its position must be part of the motion
+compensation output: if the Yaw row stays at "not yet" while the rig turns, it is not.
 
 ### 4b. Safety — "The rig is about to move"
 
@@ -227,9 +263,10 @@ recording. The page shows:
 
 | Element | Meaning |
 |---|---|
-| Pitch and roll bars | Peak-to-peak rig angle seen so far. A bar is "done" at 1.5°; the bar is full at 4°. A yaw bar appears only if the rig turns by 0.5° or more. |
+| Pitch and roll bars | Peak-to-peak rig angle seen so far. A bar is "done" at 1.5°; the bar is full at 4°. |
+| Yaw bar | Shown when you answered that your rig can turn. It reads "not yet" until the rig turns by 0.5° or more, then the angle; "none found" means the wizard's own yaw move got no answer from the rig. |
 | "Your own head movement" | Appears with the live estimate when your headset does the measuring. How much your head moved against the seat over the last two seconds, beyond what the rig's movement explains: "still" below 3 mm, "a little" up to 6 mm, "moving" above. |
-| "Headset travel" | How far the headset moved, full at 30 mm. With a probe it reads "Controller travel". |
+| "Headset travel" | How far the headset moved, full at 30 mm. With a probe it reads "Controller travel". On a rig with a yaw axis it gives way to "Your own head movement" once that bar appears. |
 | "Recorded" | Seconds recorded against the time needed. |
 | Live estimate | "Pivot so far: 62 cm below and 20 cm behind your headset · roll inverted · delay 35 ms". Updated about once a second. |
 | Status line | What the wizard is waiting for. |
@@ -267,7 +304,15 @@ sit through." After the notice and a new countdown the recording starts again at
 your own motion software the wizard cannot slow anything down and only shows the warning.
 
 **Yaw.** With the built-in sender on a rig that answers on yaw, the wizard also waits for the yaw
-move to be recorded (a yaw bar appears) and the time limits are about a third longer.
+move to be recorded and the time limits are about a third longer. With your own motion software,
+the page asks for the yaw test once roll and pitch are recorded: "Step 2 of 2: now run the yaw
+test. Solve now leaves yaw out (waiting 60 s)."
+
+The result page then says which it was: "Yaw was measured too", or the warning "Yaw was not
+measured: the rig did not turn…" with what to do. If the wizard's own yaw move finds nothing on a
+rig that does have a yaw or traction-loss axis, your motion profile does not turn the car's slip
+angle into yaw; see [the yaw page](#4a-yaw--can-your-rig-turn-yaw). None of this applies when you
+answered that your rig only tilts.
 
 With the built-in sender the title first reads "Warming up": the ramp-up is not used for the
 solve, because a pivot solved from tiny angles is limited by noise. When the amplitude has
@@ -501,7 +546,8 @@ Useful options:
 | `--demo` | No driver needed: runs against a built-in simulated rig. Good for looking at the pages. |
 | `--target-deg <2..6>` | Rig amplitude the built-in sender aims for. Default 5. |
 | `--slow` | Start with the test moves at half speed. |
-| `--no-yaw-test` | The built-in sender does not try the yaw axis. |
+| `--no-yaw-test` | The built-in sender does not try the yaw axis, and the yaw question is not asked. |
+| `--yaw yes\|no` | With `--auto`: the answer to "Can your rig turn (yaw)?". Default: yes when the wizard moves the rig, no with your own motion software. |
 | `--filter on\|off` | Vibration filter for the calibration. Default on. |
 | `--sender-port <n>` | UDP port for the built-in sender. Default 20777 (DiRT) or 33001 (SRS). |
 | `--sender-rate <60..1000>` | Packet rate of the sender in Hz. Default 333. |

@@ -20,7 +20,8 @@
 //   --sender-port <n>  UDP port for the built-in telemetry sender (default: 20777 DiRT / 33001 SRS)
 //   --target-deg <x>   rig amplitude the sender aims for, 2..6 degrees (default 5)
 //   --slow             start with the test moves at half speed
-//   --no-yaw-test      the built-in sender does not try the yaw axis
+//   --no-yaw-test      the built-in sender does not try the yaw axis, and the yaw question is not asked
+//   --yaw yes|no       --auto: the answer to "Can your rig turn (yaw)?" (default: yes when the wizard moves the rig)
 //   --filter on|off    vibration filter for the calibration (default: on)
 //   --sender-rate <hz> packet rate of the built-in telemetry sender, 60..1000 (default 333)
 //   --verify-seconds <x>
@@ -143,6 +144,7 @@ Arguments parse(const QStringList& args) {
 		else if (arg == QLatin1String("--target-deg")) a.options.targetDeg = value().toDouble();
 		else if (arg == QLatin1String("--slow")) a.options.startSlow = true;
 		else if (arg == QLatin1String("--no-yaw-test")) a.options.noYawTest = true;
+		else if (arg == QLatin1String("--yaw")) a.options.autoYaw = value() == QLatin1String("no") ? 0 : 1;
 		else if (arg == QLatin1String("--filter")) a.options.filterChoice = value() == QLatin1String("off") ? 0 : 1;
 		else if (arg == QLatin1String("--sender-rate")) a.options.senderRateHz = qBound(60.0, value().toDouble(), 1000.0);
 		else if (arg == QLatin1String("--verify-seconds")) a.options.verifySeconds = qBound(3.0, value().toDouble(), 120.0);
@@ -298,10 +300,13 @@ int main(int argc, char** argv) {
 	DemoLink* demo = nullptr;
 	UdpTelemetryListener demoListener;
 	WizardOptions options = args.options;
+	if (args.demo && options.autoYaw < 0) options.autoYaw = 1; // the demo rig has a yaw axis and runs its own yaw test
 	WizardEnv env;
 	if (args.demo) {
 		// A SimHub-like demo rig: telemetry referenced to a point well below the physical pivot.
-		auto owned = std::make_unique<DemoLink>();
+		RigConfig demoRig;
+		demoRig.yawDegPerDeg = 0.8; // with a yaw (traction-loss) axis, so that the demo shows the yaw part of the test
+		auto owned = std::make_unique<DemoLink>(demoRig);
 		demo = owned.get();
 		demo->trackerPresent = true;
 		demo->controllerPresent = true;
@@ -430,7 +435,7 @@ int main(int argc, char** argv) {
 
 	int lastSerial = -1, shots = 0;
 	double pageSince = 0, closedSince = -1;
-	bool shotTaken = false, lateShotTaken = false;
+	bool shotTaken = false, lateShotTaken = false, lastShotTaken = false;
 	QDir shotDir(args.screenshots);
 	if (!args.screenshots.isEmpty()) QDir().mkpath(args.screenshots);
 	auto screenshot = [&](const char* suffix) {
@@ -467,7 +472,7 @@ int main(int argc, char** argv) {
 		if (serial != lastSerial) {
 			lastSerial = serial;
 			pageSince = now;
-			shotTaken = lateShotTaken = false;
+			shotTaken = lateShotTaken = lastShotTaken = false;
 			if (vr) {
 				showDesktop(args.openXr || core.wizardActive());
 				const bool wasFloating = overlay.floatingVisible();
@@ -484,6 +489,10 @@ int main(int argc, char** argv) {
 			if (!lateShotTaken && now - pageSince > 14.0 && (page == Page::Recording || page == Page::Verify)) {
 				lateShotTaken = true;
 				screenshot("_running");
+			}
+			if (!lastShotTaken && now - pageSince > 40.0 && page == Page::Recording) { // late enough for the yaw part
+				lastShotTaken = true;
+				screenshot("_late");
 			}
 		}
 

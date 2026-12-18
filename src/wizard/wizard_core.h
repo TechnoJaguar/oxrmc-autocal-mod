@@ -19,6 +19,7 @@ enum class Page {
 	Home,   // --dashboard: the compact companion page shown while the wizard is not running
 	Filters,// vibration filter (input stabilizer) and smoothing strengths; reached from the home and finish pages
 	Options,// test options, reached from the motion page: vibration filter, size and speed of the test moves
+	Yaw,    // "Can your rig turn?", asked after the motion choice; with yes, how to get the yaw part of the test to work
 	Closed
 };
 const char* pageName(Page page);
@@ -128,6 +129,9 @@ struct WizardOptions {
 	double settleSeconds = 6.0;        // window the estimate must hold still for (>= 5 live updates)
 	double settleCm = 1.0, settleDeg = 0.5;
 	double settleMinSeconds = 12.0;    // never solve on convergence before this much is recorded
+	double yawWaitSeconds = 60.0;      // own motion software, rig with a yaw axis: time left for the yaw test once roll and pitch are recorded
+	bool askYaw = true;                // ask whether the rig has a yaw axis (false: the built-in sender just tries it, nothing else does)
+	int autoYaw = -1;                  // --auto: the answer to that question (-1: yes when the wizard moves the rig, 0 no, 1 yes)
 	double settleTimeoutSeconds = 40.0;// excitation is fine but the estimate keeps moving: solve anyway after this
 };
 
@@ -336,6 +340,8 @@ private:
 	std::string restFailure_;
 	// the user's own head movement while recording
 	double headMovingSince_ = -1, headMovingSeconds_ = 0, lastHeadTick_ = 0;
+	bool yaw_ = false, yawExplain_ = false; // the rig has a yaw axis (the user said so); showing the how-to part of the yaw page
+	double bothSince_ = -1; // own motion software: when roll and pitch were both recorded (the wait for a yaw test starts)
 	bool headKnown() const;
 	double headMm() const { return (status_.autocal.headMotion - 1) / 10.0; }
 	// live estimate history (one entry per driver update)
