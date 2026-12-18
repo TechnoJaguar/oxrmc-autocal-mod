@@ -323,6 +323,9 @@ private:
 	bool optionsInit_ = false;
 	bool calFilterOn_ = true;
 	double calFilterStrength_ = 0.5;
+	bool filterChosen_ = false; // the user (or the command line, or a filter they already ran) decided: leave it alone
+	std::string filterNote_;    // result page: what the wizard did to its default filter, and why
+	void fitDefaultFilter();
 	double testDeg_ = 5.0;
 	bool slow_ = false;         // built-in sender at half speed
 	bool slowAuto_ = false;     // ... because the wizard decided so (says so on the next page)

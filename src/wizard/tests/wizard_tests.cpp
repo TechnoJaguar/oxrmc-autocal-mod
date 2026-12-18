@@ -1160,6 +1160,49 @@ void testTestOptions() {
 	      "--filter off --slow --target-deg 9: off, half speed, size clamped to 6 (\"%s\")", p.view().status.text.c_str());
 }
 
+void testDefaultFilterFitsTheRig() {
+	// the default filter (50 %, about 42 ms) only stays when the rig's own reaction time can hide its delay
+	auto solve = [](Harness& h) {
+		h.externalMotion = true;
+		toMotionPage(h);
+		h.click(kChoice);
+		return h.toPage(Page::Result, 80) && h.link.autocalState() == AutocalState::Solved;
+	};
+	Harness slowRig; // 40 ms + 25 ms: room for the whole delay
+	check(solve(slowRig) && slowRig.link.stabilizerOn && std::fabs(slowRig.link.stabilizerStrength - 0.5) < 1e-9 &&
+	      !contains(slowRig.allText(), "Vibration filter"),
+	      "rig that reacts 65 ms late: the default filter stays on at 50 %% and nothing is said");
+	RigConfig quick;
+	quick.delay = 0.010;
+	quick.tau = 0.005;
+	Harness quickRig(WizardOptions{}, quick);
+	check(solve(quickRig) && quickRig.link.stabilizerOn && std::fabs(quickRig.link.stabilizerStrength - 0.2) < 1e-9 &&
+	      contains(quickRig.allText(), "Vibration filter set to 20 % instead of 50 %") && contains(quickRig.allText(), "reacts 15 ms"),
+	      "rig that reacts 15 ms late: the default filter is weakened to 20 %% (delay 12 ms) and the result page says why");
+	RigConfig instant;
+	instant.delay = 0;
+	instant.tau = 0;
+	Harness instantRig(WizardOptions{}, instant);
+	check(solve(instantRig) && !instantRig.link.stabilizerOn && instantRig.link.values["input_stabilizer.enabled"] == "0" &&
+	      contains(instantRig.allText(), "Vibration filter switched off") && contains(instantRig.core->reportLine(), " filter=0 "),
+	      "rig that reacts at once: the default filter is switched off, the result page says why, report has filter=0");
+	// the user's own choice is never touched
+	Harness chosen(WizardOptions{}, instant);
+	toMotionPage(chosen);
+	chosen.click(kExtra);
+	chosen.click(kChoice + 20); // strength -
+	chosen.click(kBack);
+	chosen.externalMotion = true;
+	chosen.click(kChoice);
+	chosen.toPage(Page::Result, 80);
+	check(chosen.link.stabilizerOn && std::fabs(chosen.link.stabilizerStrength - 0.45) < 1e-9 && !contains(chosen.allText(), "Vibration filter"),
+	      "a strength the user set (45 %%) is kept even on a rig that reacts at once");
+	WizardOptions forced;
+	forced.filterChoice = 1;
+	Harness cli(forced, instant);
+	check(solve(cli) && cli.link.stabilizerOn, "--filter on is kept as well");
+}
+
 void testFailureReport() {
 	Harness h;
 	h.link.failNextSolve = static_cast<uint32_t>(SolveFailure::Inconsistent);
@@ -1534,6 +1577,7 @@ int main() {
 	testMarkerDevice();
 	testSenderFailure();
 	testTestOptions();
+	testDefaultFilterFitsTheRig();
 	testFailureReport();
 	testHeadMovement();
 	testNoMovementHint();

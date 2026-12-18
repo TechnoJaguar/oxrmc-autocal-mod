@@ -495,7 +495,11 @@ void WizardCore::click(int id) {
 			return next < lo ? lo : (next > hi ? hi : next);
 		};
 		if (id == kBack) go(Page::Motion);
-		if (id == kChoice) calFilterOn_ = !calFilterOn_;
+		if (id == kChoice) {
+			calFilterOn_ = !calFilterOn_;
+			filterChosen_ = true;
+		}
+		if (id == kChoice + 20 || id == kChoice + 21) filterChosen_ = true;
 		if (id == kChoice + 1) {
 			slow_ = !slow_;
 			slowAuto_ = false;
@@ -758,8 +762,41 @@ void WizardCore::initTestOptions() {
 	optionsInit_ = true;
 	calFilterOn_ = opt_.filterChoice != 0;
 	calFilterStrength_ = 0.5;
-	if (opt_.filterChoice < 0 && flag(kStatusStabilizer) && status_.stabilizerStrength >= 0.05 && status_.stabilizerStrength <= 0.95)
+	filterChosen_ = opt_.filterChoice >= 0;
+	filterNote_.clear();
+	if (opt_.filterChoice < 0 && flag(kStatusStabilizer) && status_.stabilizerStrength >= 0.05 && status_.stabilizerStrength <= 0.95) {
 		calFilterStrength_ = status_.stabilizerStrength;
+		filterChosen_ = true; // a filter the user already runs
+	}
+}
+
+// After a solve: the driver can hide the filter's delay only inside the rig's own reaction time, which is known
+// now. The default filter (50 %) is weakened until its delay fits, or switched off for a rig that reacts as fast
+// as it is reported, where any filtering would only make the picture trail the rig. A filter the user chose stays.
+void WizardCore::fitDefaultFilter() {
+	filterNote_.clear();
+	if (filterChosen_ || !optionsInit_ || !telemetryPath()) return;
+	const double reaction = status_.autocal.latencyMs;
+	double strength = 0.5;
+	while (strength >= 0.0999 && filterDelayMs(strength) > reaction) strength -= 0.05;
+	const bool on = strength >= 0.0999;
+	if (on && std::fabs(strength - 0.5) < 1e-9) {
+		if (!calFilterOn_ || std::fabs(calFilterStrength_ - 0.5) > 1e-9) { // a refinement found a slower rig than the first try
+			calFilterOn_ = true;
+			calFilterStrength_ = 0.5;
+			applyTestFilter();
+		}
+		return;
+	}
+	filterNote_ = on ? fmt("Vibration filter set to %.0f %% instead of 50 %%: your rig reacts %.0f ms after it is reported, and a stronger "
+	                       "filter would make the picture trail it.", strength * 100.0, reaction)
+	                 : std::string("Vibration filter switched off: your rig moves as soon as it is reported, so the filter's delay would "
+	                               "show as the picture trailing the rig. You can switch it on on the last page.");
+	if (on != calFilterOn_ || std::fabs(strength - calFilterStrength_) > 1e-9) {
+		calFilterOn_ = on;
+		if (on) calFilterStrength_ = strength;
+		applyTestFilter();
+	}
 }
 
 // The filter does nothing to the recording (the solver reads what the motion software reports, unfiltered); it is
@@ -943,6 +980,7 @@ void WizardCore::tickRecording() {
 			if (failure == SolveFailure::Inconsistent && usingSender() && !probeUsed_ && !slow_) slow_ = slowAuto_ = true;
 		}
 		if (state == AutocalState::Solved) {
+			fitDefaultFilter();
 			summary_.solved = true;
 			summary_.rmsBeforeMm = a.rmsBeforeMm;
 			summary_.rmsAfterMm = a.rmsAfterMm;
@@ -1625,6 +1663,7 @@ void WizardCore::buildView() {
 			}
 			if (!probeUsed_)
 				line(Line::Bullet, "Left / right check: the reference point is " + lateralWords(a.offsetRight, a.offsetYaw, "you looked during the test"));
+			if (!filterNote_.empty()) line(Line::Bullet, filterNote_);
 			if (a.latencyMs > 5.0) line(Line::Ok, fmt("The rig reacts %.0f ms after it is reported - the compensation waits for it", a.latencyMs));
 			else if (a.latencyMs < -5.0) line(Line::Ok, fmt("The rig position is reported %.0f ms late - the compensation predicts ahead", -a.latencyMs));
 			else line(Line::Ok, "No noticeable delay between the report and the rig");

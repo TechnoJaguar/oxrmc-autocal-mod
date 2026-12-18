@@ -202,7 +202,10 @@ time 65 ms, filter at 0.50 on all axes): 0.9 mm RMS left over with the filter of
 filter on and no correction, 1.0 mm with the correction.
 
 **Default.** The setup wizard switches the filter on at strength 0.5 on all axes unless you choose
-otherwise on its "Test options" page. The ini default stays off.
+otherwise on its "Test options" page. After the solve it lowers that default until the filter's
+delay fits inside your rig's reaction time, or switches the filter off when the rig reacts as fast
+as it is reported, and says so on the result page. A strength you set yourself is kept. The ini
+default stays off.
 
 ### Translation and rotation filters
 
