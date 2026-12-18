@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(OpenVRMotionCompensation VERSION 1.1.1 LANGUAGES C CXX)
+project(OpenVRMotionCompensation VERSION 1.1.2 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 	message(FATAL_ERROR "Only 64-bit Windows is supported.")
