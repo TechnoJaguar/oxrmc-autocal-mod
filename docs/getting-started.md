@@ -151,6 +151,8 @@ is roughly (head wobble) / (rig angle). A steady head and larger test moves both
 
 ### 3c. Controller probe — "Want extra precision? (optional)"
 
+<img src="images/wizard-probe.png" alt="Controller probe page: headrest best, headset next best and the default" width="600">
+
 See [Using a controller as a probe](#using-a-controller-as-a-probe) below. **Use my headset** is
 the normal choice and the highlighted button; **Use this controller** takes over the highlight
 once you select a controller or tracker in the list.
@@ -171,6 +173,8 @@ The two "for me" choices lead to a safety page first.
 
 The line above the buttons shows the test options, for example "Test options: vibration filter on
 (50 %) · test moves of 5.0° at normal speed". **Test options** opens a page to change them:
+
+<img src="images/wizard-options.png" alt="Test options: vibration filter, half speed, filter strength and size of the test moves" width="600">
 
 | Option | Default | Meaning |
 |---|---|---|
