@@ -92,7 +92,7 @@ Every key can also be set at run time by its `section.key` name:
 | `connection_check` | 1 | 0 – 3600 s | Interval at which the telemetry memory block is closed and reopened, to notice that the motion software has gone. 0: never. |
 | `gain_sway`, `gain_surge`, `gain_heave` | 1 | −10 – 10 | Factor applied to that telemetry axis before use. Negative inverts. Set by the automatic calibration. |
 | `gain_yaw`, `gain_roll`, `gain_pitch` | 1 | −10 – 10 | Same for the rotation axes. |
-| `telemetry_latency_ms` | 0.0 | −250 – 250 ms | How long the real rig lags behind the telemetry. Positive: samples are delayed by this much. Negative: the telemetry lags the rig, and the driver extrapolates. Set by the automatic calibration. |
+| `telemetry_latency_ms` | 0.0 | −250 – 250 ms | How long the real rig lags behind the telemetry. Positive: samples are delayed by this much, less the delay of the vibration filter on axes it filters (see [daily-use.md](daily-use.md#vibration-filter)). Negative: the telemetry lags the rig, and the driver extrapolates. Set by the automatic calibration. |
 | `load_ref_pose_from_file` | 0 | bool | "Locked" reference pose: calibration restores `cor_*` instead of deriving the pose from the headset and the offsets. |
 | `cor_x`, `cor_y`, `cor_z` | 0 | −1000 – 1000 m | Saved reference position in the tracking universe. **Not meant for manual editing.** |
 | `cor_a`, `cor_b`, `cor_c`, `cor_d` | 1, 0, 0, 0 | −1 – 1 | Saved reference orientation as a quaternion: a = w, b = x, c = y, d = z. Normalised on load. |
@@ -124,7 +124,7 @@ The vibration filter. See [daily-use.md](daily-use.md#vibration-filter) for the 
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
-| `enabled` | 0 | bool | Low-pass the reference input before the translation and rotation filters. |
+| `enabled` | 0 | bool | Low-pass the reference input before the translation and rotation filters. The setup wizard sets this to 1 unless you switch the filter off on its "Test options" page. |
 | `strength` | 0.5 | 0 – 1 | Higher means a lower cut-off: smoother and later. |
 | `roll`, `pitch`, `yaw` | 1 | 0 – 100 | Per-axis multiplier on the strength. 0 leaves the axis unfiltered. |
 | `surge`, `sway`, `heave` | 1 | 0 – 100 | Same for the translation axes. |

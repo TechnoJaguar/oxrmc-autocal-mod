@@ -18,6 +18,7 @@ enum class Page {
 	Problem,
 	Home,   // --dashboard: the compact companion page shown while the wizard is not running
 	Filters,// vibration filter (input stabilizer) and smoothing strengths; reached from the home and finish pages
+	Options,// test options, reached from the motion page: vibration filter, size and speed of the test moves
 	Closed
 };
 const char* pageName(Page page);
@@ -105,7 +106,17 @@ struct WizardOptions {
 	std::string autoProbe;      // --auto: "" = use the headset, "auto" = first controller found, else a serial
 	uint16_t senderPort = 0;    // 0 = protocol default
 	double senderRateHz = 333.0;
-	double targetDeg = 4.0;
+	double targetDeg = 5.0;     // size of the built-in sender's test moves, 2..6 degrees per axis
+	bool noYawTest = false;     // built-in sender: do not try the yaw channel
+	bool startSlow = false;     // built-in sender: start with the slow (50 %) test moves
+	int filterChoice = -1;      // vibration filter for the calibration: 1 on, 0 off, -1 = default (on; strength 0.5
+	                            // unless the driver already has the filter switched on with another strength)
+	// The user's own head movement while recording (driver: AutocalStatus.headMotion, RMS over 2 s).
+	double headSteadyMm = 3.0;       // below this the head counts as still
+	double headMovingMm = 6.0;       // from this on it counts as moving
+	double headWarnSeconds = 3.0;    // ... and after this long without a break the page says so
+	double headSlowSeconds = 8.0;    // built-in sender: this much of it in one recording and the moves are slowed down
+	double slowNoticeSeconds = 6.0;  // how long the "slowing down" notice stays before the rig moves again
 	double verifySeconds = 15.0;
 	double recordBothSeconds = 20.0; // solve after this long once pitch and roll are both recorded
 	double recordOneSeconds = 45.0;  // ... or after this long with a single axis / with small moves
@@ -149,6 +160,9 @@ struct WizardSummary {
 	bool ok = false;
 	std::string source, error, verdict;
 	bool solved = false, verified = false;
+	int attempts = 0, failedAttempts = 0; // recordings solved in this run of the wizard / how many of them were rejected
+	bool slow = false;          // the test moves ran at half speed
+	bool filter = false;        // the vibration filter was on for the check
 	double rmsBeforeMm = 0, rmsAfterMm = 0;
 	double verifyRmsMm = 0, verifyMaxMm = 0, verifyRmsDeg = 0;
 	double offsetForward = 0, offsetDown = 0, offsetRight = 0; // telemetry reference point (COR of the model), cm
@@ -192,6 +206,11 @@ public:
 	std::string reportLine() const;
 
 	static std::string describeFailure(SolveFailure failure);
+	// The numbers behind a failed solve, in a few words ("" if the driver published none):
+	// AutocalStatus.failure and .solveInfo.
+	static std::string failureDetail(uint32_t failure, uint32_t solveInfo);
+	// Milliseconds by which the vibration filter delays slow rig movement at this strength (0 = off or blocking).
+	static double filterDelayMs(double strength);
 	static const char* verdictFor(double rmsMm);
 
 private:
@@ -213,6 +232,11 @@ private:
 	void selectSource(size_t index);
 	void beginRecording();
 	void stopMotion();
+	void initTestOptions();
+	void applyTestFilter();
+	SenderConfig senderConfig(bool verification) const;
+	// Built-in sender in slow mode: every time that counts test moves is stretched like the moves themselves.
+	double pace() const { return usingSender() && slow_ ? 2.0 : 1.0; }
 	bool telemetryPath() const { return sourceType_ != TrackerType::Physical; }
 	bool usingSender() const { return motion_ != 0; }
 	bool flag(uint32_t bit) const { return haveStatus_ && (status_.flags & bit) != 0; }
@@ -295,6 +319,22 @@ private:
 	bool lock_ = false;
 	bool autoActivate_ = false;
 	bool solveNow_ = false;
+	// test options (motion page -> options page)
+	bool optionsInit_ = false;
+	bool calFilterOn_ = true;
+	double calFilterStrength_ = 0.5;
+	double testDeg_ = 5.0;
+	bool slow_ = false;         // built-in sender at half speed
+	bool slowAuto_ = false;     // ... because the wizard decided so (says so on the next page)
+	// attempts in this run of the wizard
+	int attempts_ = 0;
+	std::vector<std::string> failureLog_; // one line per rejected recording
+	int restFailures_ = 0;      // physical tracker: failed "calibrate at rest" presses
+	std::string restFailure_;
+	// the user's own head movement while recording
+	double headMovingSince_ = -1, headMovingSeconds_ = 0, lastHeadTick_ = 0;
+	bool headKnown() const;
+	double headMm() const { return (status_.autocal.headMotion - 1) / 10.0; }
 	// live estimate history (one entry per driver update)
 	struct LiveSample {
 		double time;
@@ -308,6 +348,7 @@ private:
 	double recordStart_ = 0;
 	int refinements_ = 0;
 	int autoRetries_ = 0;
+	bool autoOptionsSeen_ = false;
 	bool verifySkipped_ = false;
 	std::string verifyNote_;
 	bool movementSeen_ = false;

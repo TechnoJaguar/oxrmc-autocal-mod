@@ -125,6 +125,10 @@ private:
 	bool autocalLiveValid_ = false;
 	bool hmdReference(Pose& out) const;           // headset pose the offsets / pivot are expressed against
 	bool autocalUsedProbe_ = false;
+	int autocalAttempt_ = 0;                      // solves since the driver started (for the log and the wizard)
+	double autocalHeadMotion_ = -1;               // metres RMS over the last 2 s, see updateAutocalHeadMotion(); < 0 = not measured
+	double autocalLastHeadMotion_ = 0;
+	void updateAutocalHeadMotion();
 	bool wizardLaunched_ = false;
 	struct Verify {
 		double start = 0, seconds = 0;

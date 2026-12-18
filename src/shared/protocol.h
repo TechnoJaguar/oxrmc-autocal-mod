@@ -78,6 +78,19 @@ enum AutocalFlags : uint32_t {
 	kAutocalGainShift = 8,              // bits 8..13: gain solved for DOF (sway, surge, heave, yaw, roll, pitch)
 };
 
+// AutocalStatus.solveInfo: bits 0..7 = share of the headset's movement that the solved model explains, in
+// percent, plus 1 (0 = not known); bits 8..15 = AutocalReject bits (which plausibility checks failed);
+// bits 16..31 = number of this Solve since the driver started (1 = first).
+enum AutocalReject : uint32_t {
+	kAutocalRejectNotFinite = 1u << 0,   // the fit produced no usable numbers
+	kAutocalRejectGain = 1u << 1,        // a telemetry gain outside 0.2 .. 5
+	kAutocalRejectCorDistance = 1u << 2, // reference point more than 3 m from the headset
+	kAutocalRejectExplained = 1u << 3,   // the rig's movement explains less than half of the headset's
+};
+constexpr uint32_t kSolveInfoExplainedMask = 0xFFu;
+constexpr uint32_t kSolveInfoRejectShift = 8, kSolveInfoRejectMask = 0xFFu;
+constexpr uint32_t kSolveInfoAttemptShift = 16;
+
 struct Command {
 	uint32_t type;      // CommandType
 	uint32_t action;    // Action
@@ -145,7 +158,10 @@ struct AutocalStatus {
 	// headset's (rigid, no head wobble). Selected with SetValue "autocal.device=<serial>" ("" = headset).
 	uint32_t probeDevice;       // OpenVR id, 0xFFFFFFFF = none (headset is used)
 	uint32_t probeFresh;        // 1 if the probe delivered a pose within the last 0.25 s
-	uint32_t reserved;
+	// While Capturing with a running estimate: movement of the recorded device over the last 2 s that the rig's
+	// movement does not explain (the user's own head movement), RMS in 0.1 mm, plus 1. 0 = not measured.
+	// (Was a reserved field: a driver that does not measure it publishes 0.)
+	uint32_t headMotion;
 	PoseStatus probe;           // latest raw probe pose (also usable to mark points such as the seat base)
 	double rmsBeforeMm, rmsAfterMm;         // headset movement in the recording: raw vs. with the result applied
 	double rmsRotBeforeDeg, rmsRotAfterDeg;
@@ -159,7 +175,9 @@ struct AutocalStatus {
 	// head movement relative to the seat. 0 samples -> not measured.
 	double verifyProbeRmsMm, verifyProbeMaxMm;
 	uint32_t verifyProbeSamples;
-	uint32_t reserved2;
+	// About the last Solve (state Solved / Failed and later), see the kSolveInfo constants. 0 = not published.
+	// (Was a reserved field.)
+	uint32_t solveInfo;
 	double pivotWorld[3];       // physical pivot in the tracking universe (metres), valid when pivotValid
 };
 

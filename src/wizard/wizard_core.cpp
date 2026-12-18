@@ -85,6 +85,7 @@ const char* pageName(Page page) {
 	case Page::Problem: return "problem";
 	case Page::Home: return "home";
 	case Page::Filters: return "filters";
+	case Page::Options: return "options";
 	case Page::Closed: return "closed";
 	}
 	return "?";
@@ -108,6 +109,28 @@ std::string WizardCore::describeFailure(SolveFailure failure) {
 	return "The calibration could not be solved. Please record again.";
 }
 
+std::string WizardCore::failureDetail(uint32_t failure, uint32_t solveInfo) {
+	if (static_cast<SolveFailure>(failure) != SolveFailure::Inconsistent || solveInfo == 0) return "";
+	const uint32_t explained = solveInfo & kSolveInfoExplainedMask;
+	const uint32_t rejected = (solveInfo >> kSolveInfoRejectShift) & kSolveInfoRejectMask;
+	std::string out;
+	auto add = [&out](const std::string& part) { out += (out.empty() ? "" : "; ") + part; };
+	if ((rejected & kAutocalRejectExplained) && explained > 0)
+		add(fmt("the rig's movement explained only %u %% of your headset's movement (at least 50 %% is needed)", explained - 1));
+	if (rejected & kAutocalRejectGain) add("one of the rig's axes came out moving more than 5 times, or less than a fifth of, what is reported");
+	if (rejected & kAutocalRejectCorDistance) add("the pivot came out more than 3 m away from your headset");
+	if (rejected & kAutocalRejectNotFinite) add("the numbers did not work out at all");
+	return out;
+}
+
+double WizardCore::filterDelayMs(double strength) {
+	// As the driver's filter (core/stabilizer.cpp): cut-off from the strength, then the delay of a second-order
+	// Butterworth low-pass for slow movement.
+	if (!(strength >= 0.001) || strength > 0.999) return 0.0;
+	const double cutoff = 12.5 / (2.0 * strength + 0.1) - 12.5 / 2.1;
+	return cutoff > 0 ? 1000.0 * std::sqrt(2.0) / (2.0 * 3.14159265358979323846 * cutoff) : 0.0;
+}
+
 const char* WizardCore::verdictFor(double rmsMm) {
 	if (rmsMm < kExcellentMm) return "excellent";
 	if (rmsMm < kGoodMm) return "good";
@@ -118,6 +141,8 @@ WizardCore::WizardCore(DriverLink& link, IMotionSender& sender, const WizardOpti
 	: link_(link), sender_(sender), opt_(options), env_(env) {
 	if (opt_.dashboard && !opt_.force) page_ = Page::Home;
 	markerOn_ = opt_.marker;
+	testDeg_ = opt_.targetDeg < 2.0 ? 2.0 : (opt_.targetDeg > 6.0 ? 6.0 : opt_.targetDeg);
+	slow_ = opt_.startSlow;
 	if (env_.loadFilterAxes) {
 		const std::string saved = env_.loadFilterAxes();
 		if (saved.size() == 6)
@@ -174,6 +199,13 @@ void WizardCore::startSetup() {
 	autoRetries_ = 0;
 	verifySkipped_ = false;
 	verifyNote_.clear();
+	optionsInit_ = false;
+	slow_ = opt_.startSlow;
+	slowAuto_ = false;
+	attempts_ = 0;
+	failureLog_.clear();
+	restFailures_ = 0;
+	summary_.attempts = summary_.failedAttempts = 0;
 	go(Page::Welcome);
 }
 
@@ -448,6 +480,7 @@ void WizardCore::click(int id) {
 		break;
 	case Page::Motion:
 		if (id == kBack) go(Page::Probe);
+		if (id == kExtra) go(Page::Options);
 		if (id == kChoice) {
 			motion_ = 0;
 			beginRecording();
@@ -456,6 +489,21 @@ void WizardCore::click(int id) {
 			go(Page::Safety);
 		}
 		break;
+	case Page::Options: {
+		auto nudge = [](double value, bool up, double step, double lo, double hi) {
+			const double next = std::round((value + (up ? step : -step)) / step) * step;
+			return next < lo ? lo : (next > hi ? hi : next);
+		};
+		if (id == kBack) go(Page::Motion);
+		if (id == kChoice) calFilterOn_ = !calFilterOn_;
+		if (id == kChoice + 1) {
+			slow_ = !slow_;
+			slowAuto_ = false;
+		}
+		if (id == kChoice + 20 || id == kChoice + 21) calFilterStrength_ = nudge(calFilterStrength_, id == kChoice + 21, 0.05, 0.05, 0.95);
+		if (id == kChoice + 22 || id == kChoice + 23) testDeg_ = nudge(testDeg_, id == kChoice + 23, 0.5, 2.0, 6.0);
+		break;
+	}
 	case Page::Safety:
 		if (id == kBack) go(Page::Motion);
 		if (id == kPrimary) beginRecording();
@@ -557,6 +605,7 @@ void WizardCore::tick(double now) {
 	// Losing the driver or the headset in the middle of the flow: stop everything that moves.
 	const bool midFlow = page_ != Page::Welcome && page_ != Page::Problem && page_ != Page::Home && page_ != Page::Filters &&
 	                     page_ != Page::Credits;
+	// (Page::Options is part of the flow: it sits between the motion page and the recording.)
 	if (midFlow && now_ - lastAlive_ > 2.5) {
 		problem(opt_.openXr ? "The connection to the headset was lost. Is its software still running?" : "The connection to the driver was lost. Is SteamVR still running?", Page::Welcome);
 	} else if (midFlow && sender_.busy() && haveStatus_ && !flag(kStatusHmdSeen)) {
@@ -570,6 +619,8 @@ void WizardCore::tick(double now) {
 	case Page::Source: tickSource(); break;
 	case Page::PhysicalRest: tickPhysicalRest(); break;
 	case Page::Probe: tickProbe(); break;
+	case Page::Motion:
+	case Page::Options: initTestOptions(); break;
 	case Page::Recording: tickRecording(); break;
 	case Page::ApplyQuestion: tickApply(); break;
 	case Page::Verify: tickVerify(); break;
@@ -655,7 +706,10 @@ void WizardCore::tickSource() {
 	if (phase_ != 1) return;
 	const bool accepted = haveStatus_ && status_.trackerType == static_cast<uint32_t>(sourceType_);
 	if (sourceType_ == TrackerType::Physical) {
-		if (accepted && inPhase() > 0.3) go(Page::PhysicalRest);
+		if (accepted && inPhase() > 0.3) {
+			restFailures_ = 0;
+			go(Page::PhysicalRest);
+		}
 		else if (inPhase() > 3.0) problem("The driver did not accept the selection: " + driverMessage(status_), Page::Source);
 		return;
 	}
@@ -673,11 +727,15 @@ void WizardCore::tickPhysicalRest() {
 	if (phase_ == 1 && inPhase() > 0.4) {
 		const std::string message = driverMessage(status_);
 		if (message.rfind("Calibration failed", 0) == 0) {
+			++restFailures_;
+			restFailure_ = message;
 			setPhase(0);
 		} else if (flag(kStatusCalibrated)) {
 			link_.setActive(true);
 			setPhase(2);
 		} else if (inPhase() > 3.0) {
+			++restFailures_;
+			restFailure_ = "The driver did not answer the calibration request";
 			setPhase(0);
 		}
 	} else if (phase_ == 2) {
@@ -688,7 +746,49 @@ void WizardCore::tickPhysicalRest() {
 
 void WizardCore::beginRecording() {
 	solveNow_ = false;
+	initTestOptions();
+	applyTestFilter();
 	go(Page::Recording);
+}
+
+// Defaults of the test options, once per run of the wizard: the vibration filter is on at 50 % unless the
+// user already runs it at a strength of their own.
+void WizardCore::initTestOptions() {
+	if (optionsInit_ || !haveStatus_) return;
+	optionsInit_ = true;
+	calFilterOn_ = opt_.filterChoice != 0;
+	calFilterStrength_ = 0.5;
+	if (opt_.filterChoice < 0 && flag(kStatusStabilizer) && status_.stabilizerStrength >= 0.05 && status_.stabilizerStrength <= 0.95)
+		calFilterStrength_ = status_.stabilizerStrength;
+}
+
+// The filter does nothing to the recording (the solver reads what the motion software reports, unfiltered); it is
+// set before the test so that the check afterwards measures the compensation the way it will be used.
+void WizardCore::applyTestFilter() {
+	if (!optionsInit_ || !telemetryPath()) return;
+	if (calFilterOn_) {
+		sendFilterAxes(); // the axis choice lives in the wizard: make sure the driver has it
+		link_.setValue("input_stabilizer.strength", fmt("%.2f", calFilterStrength_));
+	}
+	link_.setValue("input_stabilizer.enabled", calFilterOn_ ? "1" : "0");
+	summary_.filter = calFilterOn_;
+}
+
+SenderConfig WizardCore::senderConfig(bool verification) const {
+	SenderConfig config;
+	config.protocol = motion_ == 2 ? SenderProtocol::Srs : SenderProtocol::Dirt;
+	config.port = opt_.senderPort;
+	config.targetDeg = testDeg_;
+	config.rateHz = opt_.senderRateHz;
+	config.speed = slow_ ? 0.5 : 1.0;
+	config.yaw = !opt_.noYawTest;
+	config.combinedFirst = verification;
+	return config;
+}
+
+bool WizardCore::headKnown() const {
+	const AutocalStatus& a = status_.autocal;
+	return haveStatus_ && !probeUsed_ && autocalState() == AutocalState::Capturing && (a.flags & kAutocalLiveEstimate) != 0 && a.headMotion > 0;
 }
 
 void WizardCore::tickRecording() {
@@ -702,15 +802,16 @@ void WizardCore::tickRecording() {
 		if (inPhase() >= opt_.countdownSeconds) setPhase(5);
 		return;
 	}
+	if (phase_ == 6) { // "I'm going to slow the moves down": the notice stays up while the rig comes to rest
+		if (inPhase() >= opt_.slowNoticeSeconds && !sender_.busy()) setPhase(opt_.noCountdown ? 5 : 4);
+		else if (inPhase() > opt_.slowNoticeSeconds + 6.0) problem("The previous test moves did not stop in time.", Page::Motion);
+		return;
+	}
 	if (phase_ == 5) {
 		{
 			link_.sendAutocal(AutocalCommand::Start);
 			if (usingSender()) {
-				SenderConfig config;
-				config.protocol = motion_ == 2 ? SenderProtocol::Srs : SenderProtocol::Dirt;
-				config.port = opt_.senderPort;
-				config.targetDeg = opt_.targetDeg;
-				config.rateHz = opt_.senderRateHz;
+				const SenderConfig config = senderConfig(false);
 				std::string error;
 				if (!sender_.start(config, &error)) {
 					link_.sendAutocal(AutocalCommand::Cancel);
@@ -722,6 +823,9 @@ void WizardCore::tickRecording() {
 			recordStart_ = now_;
 			live_.clear();
 			liveSeen_ = settled_ = false;
+			headMovingSince_ = -1;
+			headMovingSeconds_ = 0;
+			lastHeadTick_ = now_;
 			setPhase(1);
 		}
 		return;
@@ -747,16 +851,39 @@ void WizardCore::tickRecording() {
 		}
 		const bool ready = (a.flags & kAutocalReady) != 0;
 		const bool both = (a.flags & kAutocalPitchExcited) && (a.flags & kAutocalRollExcited);
+		const double pace = this->pace();
+		// The user's own head movement: how long it has been going on (for the page) and how much of it this
+		// recording has seen (for slowing the moves down).
+		{
+			const double step = now_ - lastHeadTick_ > 0.5 ? 0.5 : (now_ - lastHeadTick_ < 0 ? 0.0 : now_ - lastHeadTick_);
+			lastHeadTick_ = now_;
+			if (!warmup_ && headKnown() && headMm() >= opt_.headMovingMm) {
+				if (headMovingSince_ < 0) headMovingSince_ = now_;
+				headMovingSeconds_ += step;
+			} else {
+				headMovingSince_ = -1;
+			}
+		}
+		if (usingSender() && !slow_ && !solveNow_ && headMovingSeconds_ >= opt_.headSlowSeconds) {
+			// The head keeps getting thrown about: stop, say what happens next, and start again at half speed.
+			stopMotion();
+			link_.sendAutocal(AutocalCommand::Cancel);
+			slow_ = slowAuto_ = true;
+			setPhase(6);
+			return;
+		}
 		bool enough = false;
 		if (usingSender()) {
 			// The sender starts with tiny moves and grows them slowly. A pivot solved from tiny angles is
 			// noise-limited (error ~ noise / angle), so the ramp-up is not used: once the amplitude has
 			// settled the recording is started afresh and only full-size moves are solved.
-			if (warmup_ && (s.settled || inPhase() > opt_.senderWarmupSeconds) && !solveNow_) {
+			if (warmup_ && (s.settled || inPhase() > opt_.senderWarmupSeconds * pace) && !solveNow_) {
 				warmup_ = false;
 				recordStart_ = now_;
 				live_.clear();
 				liveSeen_ = settled_ = false;
+				headMovingSince_ = -1;
+				headMovingSeconds_ = 0;
 				link_.sendAutocal(AutocalCommand::Start);
 				return;
 			}
@@ -764,11 +891,15 @@ void WizardCore::tickRecording() {
 			const bool fresh = !warmup_ && now_ - recordStart_ > 0.5 && a.duration <= now_ - recordStart_ + 1.0;
 			const bool twoAxes = s.responding[0] && s.responding[1];
 			if (fresh) trackLiveEstimate();
-			const bool gate = fresh && ready && twoAxes && both;
+			// Yaw: the sender tries it after roll and pitch. A rig that has the axis gets it recorded too; the
+			// programme is then one block longer, and so are the time limits.
+			const bool yawOk = s.yawTried && (!s.yawAxis || (a.flags & kAutocalYawExcited) != 0);
+			const double longer = pace * (s.yawAxis || !s.yawTried ? 1.35 : 1.0);
+			const bool gate = fresh && ready && twoAxes && both && yawOk;
 			// Main criterion: the driver's running estimate has stopped moving. Fallbacks: fixed times.
-			const bool done = liveSeen_ ? (settled_ && a.duration >= opt_.settleMinSeconds) || a.duration >= opt_.settleTimeoutSeconds
-			                            : a.duration >= opt_.senderRecordSeconds;
-			enough = (gate && done) || (fresh && ready && a.duration >= opt_.recordOneSeconds);
+			const bool done = liveSeen_ ? (settled_ && a.duration >= opt_.settleMinSeconds * pace) || a.duration >= opt_.settleTimeoutSeconds * longer
+			                            : a.duration >= opt_.senderRecordSeconds * longer;
+			enough = (gate && done) || (fresh && ready && a.duration >= opt_.recordOneSeconds * longer);
 		} else {
 			// External motion: wait for decent-size moves on both axes; small ones are accepted after the longer time-out.
 			trackLiveEstimate();
@@ -782,7 +913,7 @@ void WizardCore::tickRecording() {
 			stopMotion();
 			link_.sendAutocal(AutocalCommand::Solve);
 			setPhase(2);
-		} else if (usingSender() && inPhase() > opt_.senderWarmupSeconds + opt_.recordOneSeconds + 20.0) {
+		} else if (usingSender() && inPhase() > (opt_.senderWarmupSeconds + opt_.recordOneSeconds * 1.35) * pace + 20.0) {
 			// Everything above counts recorded seconds. If the driver stops recording (headset or probe no longer
 			// tracked, telemetry gone) that clock stands still - and the wizard must not keep moving the rig.
 			link_.sendAutocal(AutocalCommand::Cancel);
@@ -795,6 +926,22 @@ void WizardCore::tickRecording() {
 	// phase 2: solving
 	const AutocalState state = autocalState();
 	if (state == AutocalState::Solved || state == AutocalState::Failed) {
+		++attempts_;
+		summary_.attempts = attempts_;
+		summary_.slow = usingSender() && slow_;
+		slowAuto_ = false;
+		if (state == AutocalState::Failed) {
+			const SolveFailure failure = static_cast<SolveFailure>(a.failure);
+			const std::string detail = failureDetail(a.failure, a.solveInfo);
+			const char* shortText = failure == SolveFailure::TooFewSamples ? "the recording was too short"
+			                        : (failure == SolveFailure::NoRigMotion ? "the motion software reported no movement"
+			                        : (failure == SolveFailure::NoHeadsetMotion ? "the headset did not move with the rig"
+			                                                                    : "the headset did not follow the rig closely enough"));
+			failureLog_.push_back(fmt("Attempt %d: %s", attempts_, detail.empty() ? shortText : detail.c_str()));
+			summary_.failedAttempts = static_cast<int>(failureLog_.size());
+			// The usual cause is the head being moved about by the rig: the next try is gentler.
+			if (failure == SolveFailure::Inconsistent && usingSender() && !probeUsed_ && !slow_) slow_ = slowAuto_ = true;
+		}
 		if (state == AutocalState::Solved) {
 			summary_.solved = true;
 			summary_.rmsBeforeMm = a.rmsBeforeMm;
@@ -887,11 +1034,7 @@ void WizardCore::tickVerify() {
 		[[fallthrough]];
 	case 6: // start the motion
 		if (telemetryPath() && usingSender()) {
-			SenderConfig config;
-			config.protocol = motion_ == 2 ? SenderProtocol::Srs : SenderProtocol::Dirt;
-			config.port = opt_.senderPort;
-			config.targetDeg = opt_.targetDeg;
-				config.rateHz = opt_.senderRateHz;
+			const SenderConfig config = senderConfig(true);
 			std::string error;
 			if (!sender_.start(config, &error)) {
 				problem("The test moves could not be started: " + error, Page::Verify);
@@ -933,7 +1076,7 @@ void WizardCore::tickVerify() {
 			lastVerifySeconds_ = a.verifySeconds;
 			lastVerifyAdvance_ = now_;
 		}
-		if (autocalState() == AutocalState::Verifying && a.verifySeconds >= opt_.verifySeconds) {
+		if (autocalState() == AutocalState::Verifying && a.verifySeconds >= opt_.verifySeconds * pace()) {
 			link_.sendAutocal(AutocalCommand::VerifyStop);
 			setPhase(3);
 		} else if (now_ - lastVerifyAdvance_ > 3.0) {
@@ -1028,7 +1171,15 @@ void WizardCore::tickAuto() {
 			failAuto("probe device is not tracking");
 		}
 		break;
-	case Page::Motion: click(kChoice + (opt_.autoMotion == "dirt" ? 1 : (opt_.autoMotion == "srs" ? 2 : 0))); break;
+	case Page::Motion:
+		if (!autoOptionsSeen_) { // look at the options page once, like a curious user
+			autoOptionsSeen_ = true;
+			click(kExtra);
+		} else {
+			click(kChoice + (opt_.autoMotion == "dirt" ? 1 : (opt_.autoMotion == "srs" ? 2 : 0)));
+		}
+		break;
+	case Page::Options: click(kBack); break;
 	case Page::Safety: click(kPrimary); break;
 	case Page::Result:
 		if (autocalState() == AutocalState::Solved) click(kPrimary);
@@ -1173,8 +1324,8 @@ void WizardCore::buildView() {
 		text("Sit in the rig as you normally do, with the rig switched on and at rest. Do not move it yet.");
 		text("Pressing the button stores the tracker's current position as the rig's resting position.");
 		if (phase_ != 0) v.status = {Line::Pending, "Calibrating..."};
-		else if (onPage() > 1.0 && driverMessage(status_).rfind("Calibration failed", 0) == 0)
-			v.status = {Line::Bad, driverMessage(status_) + ". Is the tracker switched on and visible?"};
+		else if (restFailures_ > 0)
+			v.status = {Line::Bad, fmt("Attempt %d did not work: %s. Is the tracker switched on and visible?", restFailures_, restFailure_.c_str())};
 		button(kBack, "Back", false, phase_ == 0);
 		button(kPrimary, "I'm sitting still - calibrate", true, phase_ == 0);
 		break;
@@ -1227,13 +1378,59 @@ void WizardCore::buildView() {
 		v.title = "How should the rig be moved?";
 		text("The rig has to tilt left/right and forward/back a few times, a few degrees is enough.");
 		choice(kChoice, "I'll start the test in my motion software",
-		       "SimHub: \"VR MC Monitor\", press \"Start roll test\", then \"Start pitch test\". Any roll and pitch test, or slowly "
-		       "moving the sliders by hand, works too.");
+		       "SimHub: \"VR MC Monitor\", press \"Start roll test\", then \"Start pitch test\" (and a yaw test if your rig has that "
+		       "axis). Slowly moving the sliders by hand works too.");
 		choice(kChoice + 1, "Move the rig for me (as DiRT Rally 2.0)",
 		       "The wizard pretends to be the game. Select \"DiRT Rally 2.0\" as the game in SimHub or FlyPT Mover first.");
 		choice(kChoice + 2, "Move the rig for me (Sim Racing Studio)", "Uses the Sim Racing Studio telemetry API.");
+		v.status = {Line::Text, fmt("Test options: vibration filter %s \xC2\xB7 test moves of %.1f\xC2\xB0 at %s speed",
+		                            calFilterOn_ ? fmt("on (%.0f %%)", calFilterStrength_ * 100.0).c_str() : "off", testDeg_, slow_ ? "half" : "normal")};
 		button(kBack, "Back");
+		button(kExtra, "Test options");
 		break;
+	case Page::Options: {
+		v.step = 4;
+		v.title = "Test options";
+		Choice filter;
+		filter.id = kChoice;
+		filter.compact = true;
+		filter.toggle = true;
+		filter.checked = calFilterOn_;
+		filter.title = calFilterOn_ ? "Vibration filter is ON" : "Vibration filter is OFF";
+		filter.detail = "Takes fast shaking (haptic effects, traction loss) out of the rig position before it is used";
+		v.choices.push_back(filter);
+		Choice slow;
+		slow.id = kChoice + 1;
+		slow.compact = true;
+		slow.toggle = true;
+		slow.checked = slow_;
+		slow.title = slow_ ? "Test moves at half speed" : "Test moves at normal speed";
+		slow.detail = "Half speed takes twice as long, but is gentler if the rig throws your head about";
+		v.choices.push_back(slow);
+		auto stepper = [&v](int id, const char* label, const std::string& value, double fraction, bool enabled) {
+			Stepper st;
+			st.minusId = id;
+			st.plusId = id + 1;
+			st.label = label;
+			st.value = value;
+			st.fraction = fraction;
+			st.enabled = enabled;
+			v.steppers.push_back(st);
+		};
+		stepper(kChoice + 20, "Filter strength", fmt("%.0f %%", calFilterStrength_ * 100.0), calFilterStrength_, calFilterOn_);
+		stepper(kChoice + 22, "Size of the test moves", fmt("%.1f\xC2\xB0", testDeg_), (testDeg_ - 2.0) / 4.0, true);
+		if (calFilterOn_) {
+			v.status = {Line::Text, fmt("The filter delays the rig position by about %.0f ms at this strength. The driver takes that out of "
+			                            "your rig's own reaction time where it can.", filterDelayMs(calFilterStrength_))};
+			line(Line::Bullet, "Picture trails behind fast rig moves? Lower the strength. Still judders? Raise it.");
+		} else {
+			v.status = {Line::Text, "Without the filter the picture can judder when haptic effects or traction loss shake the rig."};
+		}
+		line(Line::Bullet, "The filter does not change the test itself, only what you get afterwards.");
+		line(Line::Bullet, "Bigger moves measure more accurately. Size and speed apply when the wizard moves the rig.");
+		button(kBack, "Back", true);
+		break;
+	}
 	case Page::Safety:
 		v.step = 4;
 		v.title = "The rig is about to move";
@@ -1248,8 +1445,10 @@ void WizardCore::buildView() {
 		v.step = 5;
 		const bool warming = phase_ == 1 && usingSender() && warmup_;
 		const char* still = probeUsed_ ? "" : " - keep your head still";
+		// (with the head-movement bar on the page the reminder is in the title and in that bar)
+		const bool headShown = phase_ == 1 && headKnown() && !(usingSender() && (warmup_ || a.duration > now_ - recordStart_ + 1.0));
 		const char* rest = probeUsed_ ? " The controller is measuring - you do not need to hold your head still."
-		                              : " Rest your head against the seat and keep it still.";
+		                              : (headShown ? "" : " Rest your head against the seat and keep it still.");
 		v.title = phase_ == 2 ? "Working it out..." : std::string(warming ? "Warming up" : "Recording") + still;
 		v.handsFree = true;
 		const bool pitch = (a.flags & kAutocalPitchExcited) != 0, roll = (a.flags & kAutocalRollExcited) != 0;
@@ -1261,10 +1460,17 @@ void WizardCore::buildView() {
 			if (capturing && a.range[d] > maxRange) maxRange = a.range[d];
 		if (phase_ == 0 || phase_ == 5) {
 			text("Getting ready...");
+		} else if (phase_ == 6) {
+			v.title = "Slowing the test moves down";
+			text("Your head has been moving a lot against the seat, so I'm going to slow the rig's test moves down to 50 %.");
+			text("The test will take longer, but the moves should be less jerky and easier to sit through. Rest your head against "
+			     "the seat - the rig starts again in a moment.");
+			v.status = {Line::Pending, sender_.busy() ? "Bringing the rig back to rest..." : "Starting again in a moment..."};
 		} else if (phase_ == 4) {
 			const int left = static_cast<int>(std::ceil(opt_.countdownSeconds - inPhase()));
 			v.title = "The rig is about to move";
-			text("I'm about to begin moving the rig. Press Cancel (or Esc) to stop.");
+			text(slow_ ? "I'm about to begin moving the rig, at half speed. Press Cancel (or Esc) to stop."
+			           : "I'm about to begin moving the rig. Press Cancel (or Esc) to stop.");
 			v.big = std::to_string(left < 1 ? 1 : left);
 		} else if (phase_ == 2) {
 			text("Calculating where your rig pivots.");
@@ -1272,7 +1478,7 @@ void WizardCore::buildView() {
 			const SenderSnapshot s = sender_.snapshot();
 			if (warming) text(std::string("The rig starts with very small moves and slowly makes them bigger. The measurement begins by itself once "
 			                  "they are big enough.") + rest);
-			else text(std::string("The rig is doing its test moves by itself.") + rest);
+			else text(std::string(slow_ ? "The rig is doing its test moves by itself, at half speed." : "The rig is doing its test moves by itself.") + rest);
 			if (!s.responding[0] && !s.responding[1]) v.status = {Line::Pending, "Starting with very small moves and waiting for the rig to answer..."};
 			else if (warming) v.status = {Line::Pending, fmt("Making the moves bigger (%s: %.1f\xC2\xB0 so far)...", s.phase,
 			                                                 s.responseDeg[0] > s.responseDeg[1] ? s.responseDeg[0] : s.responseDeg[1])};
@@ -1298,7 +1504,7 @@ void WizardCore::buildView() {
 		} else {
 			text(std::string("Both directions are recorded. Collecting a little more data.") + rest);
 		}
-		const bool counting = phase_ == 4;
+		const bool counting = phase_ == 4 || phase_ == 6;
 		const char* names[3] = {"Yaw (turning)", "Roll (left / right tilt)", "Pitch (forward / back tilt)"};
 		const uint32_t bits[3] = {kAutocalYawExcited, kAutocalRollExcited, kAutocalPitchExcited};
 		for (int order : {2, 1, 0}) {
@@ -1334,6 +1540,19 @@ void WizardCore::buildView() {
 				else v.status = {Line::Pending, "Settling... checking that the estimate holds still"};
 			}
 		}
+		if (live && headKnown()) {
+			// The user's own head movement against the seat, as the driver measures it against the running estimate.
+			const double mm = headMm();
+			Bar head;
+			head.label = "Your own head movement";
+			head.value = fmt("%.0f mm - %s", mm, mm < opt_.headSteadyMm ? "still" : (mm < opt_.headMovingMm ? "a little" : "moving"));
+			head.fraction = mm / (2.0 * opt_.headMovingMm);
+			head.done = mm < opt_.headSteadyMm;
+			v.bars.push_back(head);
+			if (headMovingSince_ >= 0 && now_ - headMovingSince_ >= opt_.headWarnSeconds)
+				v.status = {Line::Warn, fmt("Hold your head still: it is moving about %.0f mm against the seat. Rest it firmly against the "
+				                            "headrest - the measurement follows your headset.", mm)};
+		}
 		Bar travel;
 		travel.label = probeUsed_ ? "Controller travel" : "Headset travel";
 		travel.value = fmt("%.0f mm", capturing ? a.hmdTravel * 1000.0 : 0.0);
@@ -1342,9 +1561,9 @@ void WizardCore::buildView() {
 		if (!counting) v.bars.push_back(travel);
 		Bar time;
 		const bool smallMoves = !usingSender() && pitch && roll && (a.range[4] < opt_.goodRangeDeg || a.range[5] < opt_.goodRangeDeg);
-		const double need = liveSeen_ && !smallMoves && pitch && roll ? opt_.settleTimeoutSeconds
+		const double need = pace() * (liveSeen_ && !smallMoves && pitch && roll ? opt_.settleTimeoutSeconds
 		                    : (usingSender() ? opt_.senderRecordSeconds
-		                    : (((pitch && roll && !smallMoves) || duration < opt_.recordBothSeconds) ? opt_.recordBothSeconds : opt_.recordOneSeconds));
+		                    : (((pitch && roll && !smallMoves) || duration < opt_.recordBothSeconds) ? opt_.recordBothSeconds : opt_.recordOneSeconds)));
 		time.label = liveSeen_ ? "Recorded (at most)" : "Recorded";
 		time.value = fmt("%.0f s", duration);
 		time.fraction = duration / need;
@@ -1352,6 +1571,7 @@ void WizardCore::buildView() {
 		if (!counting) v.bars.push_back(time);
 		v.progress = phase_ == 2 ? 1.0 : duration / need;
 		button(kBack, "Cancel", counting, phase_ != 2);
+		if (phase_ == 6) v.progress = -1;
 		if (!counting) button(kPrimary, "Solve now", true, capturing && ((a.flags & kAutocalReady) != 0 || duration >= 10.0));
 		break;
 	}
@@ -1414,11 +1634,26 @@ void WizardCore::buildView() {
 			button(kSecondary, "Record again");
 			button(kPrimary, "Apply", true);
 		} else {
-			v.title = "That did not work yet";
-			if (probeUsed_ && static_cast<SolveFailure>(a.failure) == SolveFailure::Inconsistent)
+			const SolveFailure failure = static_cast<SolveFailure>(a.failure);
+			v.title = attempts_ > 1 ? fmt("That did not work yet (attempt %d)", attempts_) : std::string("That did not work yet");
+			if (probeUsed_ && failure == SolveFailure::Inconsistent)
 				text("The controller did not move with the rig closely enough - it probably slid or was not tracked all the time. "
 				     "Fix it more firmly where the base stations can see it and record again, or go back and use your headset instead.");
-			else text(describeFailure(static_cast<SolveFailure>(a.failure)));
+			else text(describeFailure(failure));
+			// What exactly was wrong, this time and before: nobody should have to guess after the tenth try.
+			const std::string detail = failureDetail(a.failure, a.solveInfo);
+			if (!detail.empty()) line(Line::Bad, "Measured: " + detail + ".");
+			const size_t earlier = failureLog_.empty() ? 0 : failureLog_.size() - 1; // the last entry is this attempt
+			for (size_t i = earlier > 2 ? earlier - 2 : 0; i < earlier; ++i) line(Line::Bullet, failureLog_[i]);
+			// One piece of advice, the one that fits best (the page has room for no more).
+			if (slowAuto_)
+				line(Line::Warn, "The next try moves the rig at half speed. It takes longer, but the moves are gentler and it is easier "
+				                 "to keep your head still.");
+			else if (failure == SolveFailure::Inconsistent && !probeUsed_ && failureLog_.size() >= 2)
+				line(Line::Bullet, "Still not working? A controller resting on the seat can do the measuring instead of your head: press "
+				                   "\"Change how the rig is moved\", then Back.");
+			else if (failure == SolveFailure::Inconsistent && !usingSender() && !probeUsed_)
+				line(Line::Bullet, "If the rig throws your head about, run the test more slowly or with smaller moves in your motion software.");
 			button(kBack, "Change how the rig is moved");
 			button(kPrimary, "Record again", true);
 		}
@@ -1458,7 +1693,7 @@ void WizardCore::buildView() {
 			Bar b;
 			b.label = "Measuring";
 			b.value = fmt("%.0f s", a.verifySeconds);
-			b.fraction = a.verifySeconds / opt_.verifySeconds;
+			b.fraction = a.verifySeconds / (opt_.verifySeconds * pace());
 			b.done = b.fraction >= 1.0;
 			v.bars.push_back(b);
 			Bar r;
@@ -1511,6 +1746,11 @@ void WizardCore::buildView() {
 		} else {
 			v.title = "Not quite there yet";
 			text(numbers);
+			if (refinements_ > 0 && canRefine) line(Line::Bullet, fmt("Refined %d of %d times so far.", refinements_, kMaxRefinements));
+			if (flag(kStatusStabilizer) && status_.latencyMs < filterDelayMs(status_.stabilizerStrength))
+				line(Line::Bullet, fmt("The vibration filter (%.0f %%) adds a delay that your rig's reaction time does not cover; part of what "
+				                       "is left is that. A lower strength on the last page gives a steadier picture on smooth moves.",
+				                       status_.stabilizerStrength * 100.0));
 			text(canRefine ? "Another recording usually improves this. Keep your head resting firmly against the seat."
 			               : (telemetryPath() ? "It was refined three times already. Check that your head rests firmly against the seat, or fine-tune in the control panel."
 			                                  : "Check that the tracker is fixed rigidly to the moving part of the rig and that your head rests against the seat."));
@@ -1540,7 +1780,10 @@ void WizardCore::buildView() {
 		line(Line::Bullet, "Fine-tuning and this wizard are available in the control panel (ovrmc-panel)");
 		line(Line::Bullet, "Using monitors instead of VR? Run ovrmc-screen - it reuses this calibration.");
 		if (phase_ == 1) v.status = {Line::Pending, "Saving..."};
-		line(Line::Bullet, "Picture jitters when haptic effects fire (e.g. traction loss)? Try the vibration filter.");
+		line(Line::Bullet, flag(kStatusStabilizer)
+		                       ? fmt("Vibration filter: on (%.0f %%). Picture trails behind fast rig moves? Lower it. Still judders when "
+		                             "haptic effects fire (e.g. traction loss)? Raise it.", status_.stabilizerStrength * 100.0)
+		                       : std::string("Vibration filter: off. Picture judders when haptic effects fire (e.g. traction loss)? Switch it on."));
 		button(kSecondary, "Vibration filter", false, phase_ == 0);
 		button(kPrimary, "Save and close", true, phase_ == 0);
 		break;
@@ -1634,6 +1877,14 @@ void WizardCore::buildView() {
 		for (bool on : filterAxes_) all = all && on;
 		v.chips.push_back({kChoice + 16, "Traction loss (yaw + sway)", traction, alive_});
 		v.chips.push_back({kChoice + 17, "All axes", all, alive_});
+		if (filterOn_ && !filterAdvanced_) {
+			const double delay = filterDelayMs(filterStrength_), covered = haveStatus_ && status_.latencyMs > 0 ? status_.latencyMs : 0.0;
+			line(Line::Bullet, delay <= covered
+			                       ? fmt("Delay at this strength: about %.0f ms. Your rig reacts %.0f ms after it is reported, so the driver can "
+			                             "take all of it out: no extra lag.", delay, covered)
+			                       : fmt("Delay at this strength: about %.0f ms, of which the driver can take out %.0f ms (your rig's own reaction "
+			                             "time). The rest shows as the picture trailing fast moves - lower the strength if you see that.", delay, covered));
+		}
 		if (filterAdvanced_) {
 			stepper(kChoice + 22, "Position smoothing", translationStrength_);
 			stepper(kChoice + 24, "Rotation smoothing", rotationStrength_);
@@ -1666,12 +1917,13 @@ std::string WizardCore::reportLine() const {
 		if (c == '"' || c == '\n' || c == '\r') c = '\'';
 	return fmt("WIZARD_RESULT ok=%d rmsBeforeMm=%.3f rmsAfterMm=%.3f verifyRmsMm=%.3f corOffset=%.2f,%.2f,%.2f latencyMs=%.1f "
 	           "gains=%.4f,%.4f,%.4f,%.4f,%.4f,%.4f source=%s solved=%d verified=%d verifyMaxMm=%.3f verifyRmsDeg=%.4f "
-	           "refinements=%d verdict=\"%s\" pivot=%.2f,%.2f,%.2f pivotValid=%d probe=%d verifyProbeRmsMm=%.3f verifyProbeMaxMm=%.3f corWorld=%.4f,%.4f,%.4f pivotWorld=%.4f,%.4f,%.4f error=\"%s\"",
+	           "refinements=%d verdict=\"%s\" pivot=%.2f,%.2f,%.2f pivotValid=%d probe=%d verifyProbeRmsMm=%.3f verifyProbeMaxMm=%.3f corWorld=%.4f,%.4f,%.4f pivotWorld=%.4f,%.4f,%.4f attempts=%d failedAttempts=%d slow=%d filter=%d error=\"%s\"",
 	           s.ok ? 1 : 0, s.rmsBeforeMm, s.rmsAfterMm, s.verifyRmsMm, s.offsetForward, s.offsetDown, s.offsetRight, s.latencyMs,
 	           s.gain[0], s.gain[1], s.gain[2], s.gain[3], s.gain[4], s.gain[5], s.source.empty() ? "none" : s.source.c_str(),
 	           s.solved ? 1 : 0, s.verified ? 1 : 0, s.verifyMaxMm, s.verifyRmsDeg, s.refinements, s.verdict.c_str(), s.pivotForward, s.pivotDown,
 	           s.pivotRight, s.pivotValid ? 1 : 0, s.probe ? 1 : 0, s.verifyProbeRmsMm, s.verifyProbeMaxMm, s.corWorld[0], s.corWorld[1],
-	           s.corWorld[2], s.pivotWorld[0], s.pivotWorld[1], s.pivotWorld[2], error.c_str());
+	           s.corWorld[2], s.pivotWorld[0], s.pivotWorld[1], s.pivotWorld[2], s.attempts, s.failedAttempts, s.slow ? 1 : 0, s.filter ? 1 : 0,
+	           error.c_str());
 }
 
 } // namespace ovrmc::wizard

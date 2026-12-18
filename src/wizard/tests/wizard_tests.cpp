@@ -86,6 +86,7 @@ public:
 		c.longitudinalG = 0.4 * std::sin(2 * kPi * 0.33 * t);
 		rig_.command(c);
 		snap_.responding[0] = snap_.responding[1] = t > 2.0;
+		snap_.yawTried = t > 2.0; // a rig without a yaw axis
 		snap_.responseDeg[0] = snap_.responseDeg[1] = t > 2.0 ? 3.6 : 0.0;
 		snap_.settled = t > settleAfter;
 	}
@@ -1085,6 +1086,205 @@ void testTexts() {
 	      "verdict thresholds: < 2 mm excellent, < 5 mm good");
 }
 
+// ------------------------------------------------------------------ test options, attempts, head movement
+
+void testTestOptions() {
+	Harness h;
+	toMotionPage(h);
+	h.run(0.2, [] { return false; });
+	check(h.core->page() == Page::Motion && h.view().choices.size() == 3 && h.buttonEnabled(kExtra) &&
+	      contains(h.view().status.text, "vibration filter on (50 %)") && contains(h.view().status.text, "5.0") &&
+	      contains(h.view().status.text, "normal speed"),
+	      "motion page shows the test options: filter on at 50 %%, 5 degree moves, normal speed (\"%s\")", h.view().status.text.c_str());
+	h.click(kExtra);
+	check(h.core->page() == Page::Options && h.view().choices.size() == 2 && h.view().choices[0].checked && !h.view().choices[1].checked &&
+	      h.view().steppers.size() == 2 && contains(h.allText(), "delays the rig position by about 42 ms") &&
+	      contains(h.allText(), "does not change the test itself"),
+	      "options page: filter on, normal speed, two steppers, and the caveats of the filter in plain words");
+	h.click(kChoice + 21); // strength +
+	h.click(kChoice + 21);
+	h.click(kChoice + 22); // size -
+	h.click(kChoice + 1);  // slow
+	check(contains(h.view().steppers[0].value, "60 %") && contains(h.view().steppers[1].value, "4.5") && h.view().choices[1].checked,
+	      "options page: steppers change strength (60 %%) and size (4.5 deg), toggle selects half speed");
+	check(h.link.values.count("input_stabilizer.enabled") == 0, "nothing is sent to the driver while the options are being chosen");
+	h.click(kBack);
+	check(h.core->page() == Page::Motion && contains(h.view().status.text, "on (60 %)") && contains(h.view().status.text, "half speed"),
+	      "Back: the motion page shows the new choices");
+	h.click(kChoice + 1);
+	h.click(kPrimary); // safety page
+	check(h.link.values["input_stabilizer.enabled"] == "1" && h.link.values["input_stabilizer.strength"] == "0.60" && h.link.stabilizerOn,
+	      "starting the test switches the filter on in the driver at the chosen strength");
+	h.run(6, [&] { return h.sender.starts == 1; });
+	check(h.sender.starts == 1 && std::fabs(h.sender.config().targetDeg - 4.5) < 1e-9 && std::fabs(h.sender.config().speed - 0.5) < 1e-9 &&
+	      h.sender.config().yaw && !h.sender.config().combinedFirst,
+	      "the sender gets the chosen size and speed, tries yaw, and starts with single-axis moves");
+	const bool result = h.toPage(Page::Result, 200);
+	check(result && h.link.autocalState() == AutocalState::Solved, "half speed: the recording still ends in a result (t = %.0f s)", h.t);
+	h.click(kPrimary);
+	h.click(kChoice);
+	h.run(12, [&] { return h.sender.starts == 2; });
+	check(h.sender.starts == 2 && h.sender.config().combinedFirst && std::fabs(h.sender.config().speed - 0.5) < 1e-9,
+	      "the check moves all axes together from the start, at the same speed");
+	const double verifyStart = h.t;
+	const bool verified = h.toPage(Page::VerifyResult, 80);
+	check(verified && h.t - verifyStart > 28.0, "half speed: the check measures for twice as long (%.0f s)", h.t - verifyStart);
+	check(contains(h.core->reportLine(), " slow=1 filter=1 "), "report line carries slow=1 filter=1");
+
+	// filter switched off by the user; the driver's own strength is taken over when the filter is already on
+	Harness off;
+	toMotionPage(off);
+	off.click(kExtra);
+	off.click(kChoice);
+	check(!off.view().choices[0].checked && !off.view().steppers[0].enabled && contains(off.allText(), "can judder"),
+	      "filter off: strength stepper disabled, the page says what that means");
+	off.click(kBack);
+	off.externalMotion = true;
+	off.click(kChoice);
+	check(off.link.values["input_stabilizer.enabled"] == "0" && off.link.values.count("input_stabilizer.strength") == 0,
+	      "filter off: starting the test switches it off in the driver");
+	Harness own;
+	own.link.stabilizerOn = true;
+	own.link.stabilizerStrength = 0.3;
+	toMotionPage(own);
+	own.run(0.2, [] { return false; });
+	check(contains(own.view().status.text, "on (30 %)"), "a filter the user already runs keeps its strength (30 %%)");
+	WizardOptions preset;
+	preset.filterChoice = 0;
+	preset.startSlow = true;
+	preset.targetDeg = 9.0;
+	Harness p(preset);
+	toMotionPage(p);
+	p.run(0.2, [] { return false; });
+	check(contains(p.view().status.text, "filter off") && contains(p.view().status.text, "6.0") && contains(p.view().status.text, "half speed"),
+	      "--filter off --slow --target-deg 9: off, half speed, size clamped to 6 (\"%s\")", p.view().status.text.c_str());
+}
+
+void testFailureReport() {
+	Harness h;
+	h.link.failNextSolve = static_cast<uint32_t>(SolveFailure::Inconsistent);
+	h.link.failSolves = 1; // two rejected recordings, then a good one
+	toMotionPage(h);
+	h.click(kChoice + 1);
+	h.click(kPrimary);
+	const bool first = h.toPage(Page::Result, 120);
+	check(first && h.view().title == "That did not work yet" && contains(h.allText(), "explained only 31 % of your headset's movement") &&
+	      contains(h.allText(), "at least 50 % is needed"),
+	      "rejected recording: the page says what was measured (\"%s\")", h.view().lines.empty() ? "" : h.view().lines[0].text.c_str());
+	check(contains(h.allText(), "next try moves the rig at half speed") && contains(h.allText(), "takes longer"),
+	      "headset did not follow the rig: the wizard announces that the next try runs at half speed");
+	h.click(kPrimary); // record again
+	h.run(8, [&] { return h.sender.starts == 2; });
+	check(h.sender.starts == 2 && std::fabs(h.sender.config().speed - 0.5) < 1e-9, "... and the next try does run at half speed");
+	const bool second = h.toPage(Page::Result, 200);
+	check(second && contains(h.view().title, "(attempt 2)") && contains(h.allText(), "Attempt 1: the rig's movement explained only 31 %") &&
+	      contains(h.allText(), "A controller resting on the seat") && !contains(h.allText(), "next try moves the rig at half speed"),
+	      "second rejection: counted, the earlier attempt is listed with its reason, and the controller is suggested");
+	h.click(kPrimary);
+	const bool third = h.toPage(Page::Result, 200);
+	check(third && h.link.autocalState() == AutocalState::Solved && h.core->summary().attempts == 3 && h.core->summary().failedAttempts == 2 &&
+	      contains(h.core->reportLine(), " attempts=3 failedAttempts=2 slow=1 "),
+	      "third try solves; the report line counts attempts=3 failedAttempts=2");
+
+	// external motion: nothing to slow down, the advice is about the user's motion software
+	Harness e;
+	e.externalMotion = true;
+	e.link.failNextSolve = static_cast<uint32_t>(SolveFailure::Inconsistent);
+	toMotionPage(e);
+	e.click(kChoice);
+	e.toPage(Page::Result, 80);
+	check(contains(e.allText(), "more slowly or with smaller moves in your motion software") && !contains(e.allText(), "half speed"),
+	      "external motion: the advice is to slow the test down in the motion software");
+	check(WizardCore::failureDetail(4, 0).empty() && WizardCore::failureDetail(1, 5).empty() &&
+	      contains(WizardCore::failureDetail(4, (kAutocalRejectGain | kAutocalRejectCorDistance) << kSolveInfoRejectShift), "more than 3 m away"),
+	      "failure detail: nothing without driver figures, every failed check named otherwise");
+
+	// physical tracker: failed presses are counted and explained
+	Harness ph;
+	ph.link.trackerPresent = true;
+	ph.run(1, [] { return false; });
+	ph.click(kPrimary);
+	ph.run(1, [] { return false; });
+	ph.click(kChoice + 1); // the tracker (the first entry is the motion software)
+	ph.toPage(Page::PhysicalRest);
+	ph.link.trackerPresent = false;
+	ph.click(kPrimary);
+	ph.run(1.5, [] { return false; });
+	const bool one = contains(ph.view().status.text, "Attempt 1 did not work: Calibration failed");
+	ph.click(kPrimary);
+	ph.run(1.5, [] { return false; });
+	check(one && contains(ph.view().status.text, "Attempt 2 did not work") && ph.core->page() == Page::PhysicalRest,
+	      "physical tracker: each failed calibration is counted with its reason (\"%s\")", ph.view().status.text.c_str());
+}
+
+void testHeadMovement() {
+	// a steady head: shown, no warning
+	Harness h;
+	toMotionPage(h);
+	h.click(kChoice + 1);
+	h.click(kPrimary);
+	h.run(60, [&] {
+		for (const Bar& b : h.view().bars)
+			if (b.label == "Your own head movement") return true;
+		return false;
+	});
+	bool steady = false;
+	for (const Bar& b : h.view().bars)
+		if (b.label == "Your own head movement") steady = contains(b.value, "1 mm - still") && b.done;
+	check(steady && h.view().status.kind != Line::Warn, "recording with a running estimate: the head movement is shown (1 mm - still), no warning");
+
+	// the head starts moving: a warning after 3 s, half speed after 8 s
+	h.link.headMotionMm = 9.0;
+	const int startsBefore = h.sender.starts, recordingsBefore = h.link.recordingStarts;
+	const double movingFrom = h.t;
+	const bool warned = h.run(6, [&] { return h.view().status.kind == Line::Warn && contains(h.view().status.text, "Hold your head still"); });
+	check(warned && h.t - movingFrom >= 2.9 && contains(h.view().status.text, "9 mm"), "head moving 9 mm: \"Hold your head still\" after %.1f s", h.t - movingFrom);
+	const bool notice = h.run(10, [&] { return contains(h.view().title, "Slowing the test moves down"); });
+	check(notice && h.t - movingFrom >= 7.9 && h.sender.stops == 1 && h.link.autocalState() == AutocalState::Idle &&
+	      contains(h.allText(), "slow the rig's test moves down to 50 %") && contains(h.allText(), "take longer") && h.view().handsFree,
+	      "still moving after %.1f s: the rig is stopped and the page says the moves will be slowed to 50 %%", h.t - movingFrom);
+	h.link.headMotionMm = 1.0;
+	const double noticeAt = h.t;
+	const bool again = h.run(20, [&] { return h.sender.starts == startsBefore + 1; });
+	check(again && h.t - noticeAt >= 8.5 && std::fabs(h.sender.config().speed - 0.5) < 1e-9 && h.link.recordingStarts == recordingsBefore + 1,
+	      "after the notice and a new countdown (%.1f s) the test starts again at half speed", h.t - noticeAt);
+	const bool solved = h.toPage(Page::Result, 200);
+	check(solved && h.link.autocalState() == AutocalState::Solved && h.core->summary().slow, "... and ends in a result");
+
+	// external motion: the warning only (the wizard does not move the rig)
+	Harness e;
+	e.externalMotion = true;
+	e.link.headMotionMm = 12.0;
+	toMotionPage(e);
+	e.click(kChoice);
+	const bool externalWarned = e.run(40, [&] { return e.view().status.kind == Line::Warn && contains(e.view().status.text, "Hold your head still"); });
+	const bool finished = e.toPage(Page::Result, 80);
+	check(externalWarned && finished && e.sender.starts == 0, "external motion: warned, never slowed down, still finishes");
+
+	// a controller does the measuring: the head is free, no indicator
+	Harness c;
+	c.externalMotion = true;
+	c.link.controllerPresent = true;
+	c.link.headMotionMm = 12.0;
+	c.run(1, [] { return false; });
+	c.click(kPrimary);
+	c.run(1, [] { return false; });
+	c.click(kChoice);
+	c.toPage(Page::Posture);
+	c.click(kPrimary);
+	c.run(0.2, [] { return false; });
+	c.click(kChoice);
+	c.run(2.5, [] { return false; });
+	c.click(kPrimary);
+	c.click(kChoice);
+	bool indicator = false;
+	c.run(25, [&] {
+		for (const Bar& b : c.view().bars) indicator = indicator || b.label == "Your own head movement";
+		return c.core->page() != Page::Recording;
+	});
+	check(!indicator, "controller on the rig: no head-movement indicator");
+}
+
 // ------------------------------------------------------------------ MotionSender (real time, real UDP)
 
 struct SenderRun {
@@ -1106,6 +1306,17 @@ struct SenderRun {
 	};
 	std::vector<Packet> packets_;
 	uint64_t packets = 0;
+	double speed = 1.0;  // SenderConfig::speed
+	double maxYaw = 0;
+	// largest |d(body roll)/dt| in the captured packets, degrees per second
+	double rollRate() const {
+		double rate = 0;
+		for (size_t i = 1; i < packets_.size(); ++i) {
+			const double dt = packets_[i].time - packets_[i - 1].time;
+			if (dt > 1e-4) rate = std::fmax(rate, std::fabs(packets_[i].roll - packets_[i - 1].roll) / dt);
+		}
+		return rate;
+	}
 };
 
 void runSender(SenderRun& r) {
@@ -1123,6 +1334,7 @@ void runSender(SenderRun& r) {
 	config.protocol = r.protocol;
 	config.port = r.port;
 	config.targetDeg = 4.0;
+	config.speed = r.speed;
 	std::string error;
 	if (!sender.start(config, &error)) {
 		r.failedAt = -3;
@@ -1138,6 +1350,7 @@ void runSender(SenderRun& r) {
 		if (r.feedRig) sender.feed(telemetry.data(), t);
 		r.maxRoll = std::fmax(r.maxRoll, std::fabs(telemetry[4]));
 		r.maxPitch = std::fmax(r.maxPitch, std::fabs(telemetry[5]));
+		r.maxYaw = std::fmax(r.maxYaw, std::fabs(telemetry[3]));
 		if (t > r.seconds - 8.0) {
 			r.lateRoll = std::fmax(r.lateRoll, std::fabs(telemetry[4]));
 			r.latePitch = std::fmax(r.latePitch, std::fabs(telemetry[5]));
@@ -1183,9 +1396,17 @@ void testMotionSender() {
 	SenderRun jolt{"profile turns 4.5x stronger at 30 s", 47826, true, true, SenderProtocol::Dirt, RigConfig{}, 40.0};
 	jolt.capture = true;
 	jolt.hotAfter = 30.0;
-	std::printf("       running 6 closed-loop sender scenarios in real time (~45 s)...\n");
+	SenderRun yawRig{"rig with a yaw axis", 47827, true, true, SenderProtocol::Dirt, RigConfig{}, 44.0};
+	yawRig.rig.yawDegPerDeg = 0.8;
+	SenderRun slow{"half speed", 47828, true, true, SenderProtocol::Dirt, RigConfig{}, 44.0};
+	slow.speed = 0.5;
+	slow.capture = true;
+	dirt.capture = true;
+	std::printf("       running 8 closed-loop sender scenarios in real time (~50 s)...\n");
 	std::thread a([&] { runSender(dirt); }), b([&] { runSender(srs); }), c([&] { runSender(deaf); }), d([&] { runSender(unfed); }),
-		e([&] { runSender(hot); }), f([&] { runSender(jolt); });
+		e([&] { runSender(hot); }), f([&] { runSender(jolt); }), g([&] { runSender(yawRig); }), s2([&] { runSender(slow); });
+	g.join();
+	s2.join();
 	f.join();
 	a.join();
 	b.join();
@@ -1211,6 +1432,25 @@ void testMotionSender() {
 		check(r->packets > 300 * 40, "%s: packets arrive at ~333 Hz (%llu in ~42 s)", r->name, static_cast<unsigned long long>(r->packets));
 	}
 	check(dirt.mid.inverted[0] && !dirt.mid.inverted[1], "inverted profile axis is detected and tolerated (roll inverted, pitch not)");
+	// yaw: tried once after roll and pitch; a rig without the axis is left alone, a rig with it gets it moved
+	check(dirt.mid.yawTried && !dirt.mid.yawAxis && !dirt.mid.responding[2] && dirt.mid.scale[2] < 0.2 && dirt.maxYaw < 0.01,
+	      "rig without a yaw axis: the yaw channel is tried and given up (command scale back to %.2f, rig yaw %.3f deg)", dirt.mid.scale[2], dirt.maxYaw);
+	std::printf("       %s: yaw response %.2f deg, scale %.2f, rig peak yaw %.2f / roll %.2f / pitch %.2f deg, DOF %d\n", yawRig.name,
+	            yawRig.mid.responseDeg[2], yawRig.mid.scale[2], yawRig.maxYaw, yawRig.maxRoll, yawRig.maxPitch, yawRig.mid.respondingDof[2]);
+	check(yawRig.failedAt < 0 && yawRig.mid.yawTried && yawRig.mid.yawAxis && yawRig.mid.respondingDof[2] == 3 && yawRig.mid.responding[0] &&
+	      yawRig.mid.responding[1],
+	      "%s: the yaw channel answers on yaw, roll and pitch keep answering", yawRig.name);
+	check(yawRig.maxYaw > 3.0 && yawRig.maxYaw < 6.5 && yawRig.maxRoll < 6.5 && yawRig.maxPitch < 6.5 && yawRig.restRoll < 0.1 &&
+	      yawRig.end.state == SenderState::Stopped,
+	      "%s: yaw reaches the 4 deg target without overshooting (peak %.2f deg) and the rig ends at neutral", yawRig.name, yawRig.maxYaw);
+	// half speed: same angles, half the rate
+	std::printf("       %s: rig peak roll %.2f, pitch %.2f deg; body roll rate at most %.2f deg/s (normal speed: %.2f deg/s)\n", slow.name, slow.maxRoll,
+	            slow.maxPitch, slow.rollRate(), dirt.rollRate());
+	check(slow.failedAt < 0 && slow.mid.responding[0] && slow.mid.responding[1] && slow.maxRoll > 3.0 && slow.maxRoll < 6.5 && slow.maxPitch > 3.0 &&
+	      slow.maxPitch < 6.5,
+	      "%s: both channels respond and reach the same angles (roll %.2f, pitch %.2f deg)", slow.name, slow.maxRoll, slow.maxPitch);
+	check(slow.rollRate() < 0.65 * dirt.rollRate() && slow.rollRate() > 0.3 * dirt.rollRate(),
+	      "%s: the moves are about half as fast (%.2f vs %.2f deg/s)", slow.name, slow.rollRate(), dirt.rollRate());
 	check(!srs.mid.inverted[0] && !srs.mid.inverted[1], "SRS: no inversion reported");
 	check(hot.mid.scale[0] < 0.3 && hot.mid.scale[1] < 0.3, "strong profile: command stays small (scale %.2f / %.2f of the cap)", hot.mid.scale[0], hot.mid.scale[1]);
 
@@ -1248,7 +1488,7 @@ void testMotionSender() {
 		std::sort(gaps.begin(), gaps.end());
 		const double p99 = gaps.empty() ? 0 : gaps[static_cast<size_t>(0.99 * (gaps.size() - 1))];
 		const double shortest = gaps.empty() ? 0 : gaps.front();
-		std::printf("       sender timing at 333 Hz on loopback (%zu packets, 5 other sender threads running): interval mean %.3f ms, std dev %.3f ms, "
+		std::printf("       sender timing at 333 Hz on loopback (%zu packets, 7 other sender threads running): interval mean %.3f ms, std dev %.3f ms, "
 		            "99th percentile %.3f ms, shortest %.3f ms, longest %.3f ms\n",
 		            p.size(), mean * 1e3, sd * 1e3, p99 * 1e3, shortest * 1e3, maxGap * 1e3);
 		std::printf("       commanded signal over the whole run incl. overshoot back-off and stop: |dg/dt| <= %.3f g/s, |d2g/dt2| <= %.2f g/s2, "
@@ -1261,8 +1501,9 @@ void testMotionSender() {
 		// in one 3 ms tick would be 3.3 g/s and 1100 g/s^2.
 		check(d1Max < 2.0 && d2Max < 25.0, "command has no steps: first derivative %.3f g/s (< 2), second %.2f g/s^2 (< 25)", d1Max, d2Max);
 		check(angleD1Max < 32.0 && angleD2Max < 400.0, "body angles have no steps: %.2f deg/s (< 32), %.1f deg/s^2 (< 400)", angleD1Max, angleD2Max);
-		check(peakAfter < 0.5 * peakBefore && jolt.maxRoll > 9.5 && jolt.end.state == SenderState::Stopped && jolt.restRoll < 0.1,
-		      "overshoot path was exercised: rig reached %.1f deg, command backed off from %.3f g to %.3f g, then stopped at neutral", jolt.maxRoll,
+		// (2 * target + 1.5 = 9.5 degrees is where the sender backs off at once; roll and pitch both move at that moment)
+		check(peakAfter < 0.5 * peakBefore && std::fmax(jolt.maxRoll, jolt.maxPitch) > 9.5 && jolt.end.state == SenderState::Stopped && jolt.restRoll < 0.1,
+		      "overshoot path was exercised: rig reached %.1f deg, command backed off from %.3f g to %.3f g, then stopped at neutral", std::fmax(jolt.maxRoll, jolt.maxPitch),
 		      peakBefore, peakAfter);
 	}
 
@@ -1292,6 +1533,9 @@ int main() {
 	testFilterPage();
 	testMarkerDevice();
 	testSenderFailure();
+	testTestOptions();
+	testFailureReport();
+	testHeadMovement();
 	testNoMovementHint();
 	testPhysicalPath();
 	testCloseWhileMoving();

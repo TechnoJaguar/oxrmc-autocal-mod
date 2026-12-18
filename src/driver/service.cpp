@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include "../core/stabilizer.h"
 #include "../shared/log.h"
 #include "pose_math.h"
 
@@ -627,6 +628,8 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 		autocalUsedProbe_ = probeId_.load() != vr::k_unTrackedDeviceIndexInvalid;
 		autocalLiveValid_ = false;
 		autocalLastLive_ = 0;
+		autocalHeadMotion_ = -1;
+		autocalLastHeadMotion_ = 0;
 		verify_ = Verify{};
 		autocalState_ = AutocalState::Capturing;
 		note(autocalUsedProbe_ ? "Automatic calibration: recording (probe device on the rig)" : "Automatic calibration: recording");
@@ -639,14 +642,19 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 	case AutocalCommand::Solve:
 		if (autocalState_ != AutocalState::Capturing) break;
 		autocalResult_ = autocal_.solve();
+		++autocalAttempt_;
 		finishAutocalRecording(true);
+		// One line per attempt with everything needed to judge it from a user's log file.
+		LOG_INFO("Automatic calibration attempt %d (measured with the %s): %s", autocalAttempt_,
+		         autocalUsedProbe_ ? "probe device on the rig" : "headset", autocalSummary(autocalResult_).c_str());
 		if (autocalResult_.ok()) {
 			autocalState_ = AutocalState::Solved;
 			say(Sound::Calibrated, "Automatic calibration solved: headset movement %.1f mm -> %.1f mm",
 			    autocalResult_.rmsBefore * 1000.0, autocalResult_.rmsAfter * 1000.0);
 		} else {
 			autocalState_ = AutocalState::Failed;
-			say(Sound::CalibrationFailed, "Automatic calibration failed (reason %d)", static_cast<int>(autocalResult_.failure));
+			say(Sound::CalibrationFailed, "Automatic calibration failed (attempt %d): %s", autocalAttempt_,
+			    autocalFailureReason(autocalResult_).c_str());
 		}
 		break;
 	case AutocalCommand::Apply: {
@@ -848,6 +856,44 @@ void Service::finishAutocalRecording(bool saveRecording) {
 	         r.offsetDown, r.offsetForward, r.offsetRight, autocalPivot_.y, autocalPivot_.x, autocalPivot_.z);
 }
 
+// While recording with a running estimate: how much the recorded device (the headset, or the probe on the
+// rig) moved over the last two seconds in a way the rig's movement does not explain. With the estimate T(t)
+// of where the rig is, T(t)^-1 * device(t) is the device's place on the rig: constant for a head held still
+// against the seat, and its spread is the user's own head movement (plus what the estimate has not learned yet).
+void Service::updateAutocalHeadMotion() {
+	autocalHeadMotion_ = -1;
+	const std::vector<AutocalSample>& rec = autocalRecording_;
+	const AutocalResult& r = autocalResult_;
+	// (the copy of the recording stops growing at 120000 samples: nothing recent to judge after that)
+	if (rec.size() < 200 || rec.size() >= 120000 || !r.ok() || !std::isfinite(r.latency)) return;
+	// When the telemetry lags the rig, the telemetry belonging to the newest poses has not arrived yet.
+	const double end = rec.back().time - (r.latency < 0 ? -r.latency : 0.0);
+	const double start = end - 2.0;
+	Vec3 sum;
+	double sum2 = 0;
+	int n = 0;
+	size_t j = rec.size() - 1; // telemetry sample for pose sample i; both walk backwards
+	for (size_t i = rec.size(); i-- > 0;) {
+		const AutocalSample& sample = rec[i];
+		if (sample.time > end) continue;
+		if (sample.time < start) break;
+		if ((i & 3) != 0) continue; // 50 Hz is plenty
+		const double wanted = sample.time - r.latency;
+		while (j > 0 && rec[j].time > wanted) --j;
+		Dof dof = rec[j].rig;
+		for (size_t k = 0; k < kDofCount; ++k) dof[k] *= r.gain[k];
+		const Pose rig = compose(r.cor, VirtualTracker::rigPose(settings_.tracker.type, dof, settings_.tracker.constantPitch));
+		const Vec3 place = transform(inverse(rig), sample.hmd.p);
+		sum += place;
+		sum2 += dot(place, place);
+		++n;
+	}
+	if (n < 50) return;
+	const Vec3 mean = sum * (1.0 / n);
+	const double variance = sum2 / n - dot(mean, mean);
+	if (std::isfinite(variance)) autocalHeadMotion_ = std::sqrt(variance > 0 ? variance : 0.0);
+}
+
 // Called on every service iteration while a virtual tracker is configured.
 void Service::tickAutocal(double now) {
 	if (autocalState_ != AutocalState::Capturing && autocalState_ != AutocalState::Verifying) return;
@@ -877,6 +923,10 @@ void Service::tickAutocal(double now) {
 				autocalResult_ = live;
 				autocalLiveValid_ = true;
 				finishAutocalRecording(false);
+				// Judged right after the solve, against an estimate that has seen these very two seconds: an
+				// estimate that has not met a newly moving axis yet would count the rig's movement as the head's.
+				autocalLastHeadMotion_ = now;
+				updateAutocalHeadMotion();
 			}
 		}
 		return;
@@ -1133,6 +1183,13 @@ void Service::publishStatus(double now) {
 			if (p.yawExcited) a.flags |= kAutocalYawExcited;
 			if (p.readyToSolve) a.flags |= kAutocalReady;
 			if (autocalLiveValid_) a.flags |= kAutocalLiveEstimate;
+			if (autocalLiveValid_ && autocalHeadMotion_ >= 0 && now - autocalLastHeadMotion_ < 2.5)
+				a.headMotion = static_cast<uint32_t>(std::fmin(autocalHeadMotion_ * 10000.0, 1e6) + 0.5) + 1u;
+		} else if (autocalState_ != AutocalState::Idle && autocalAttempt_ > 0) {
+			const AutocalResult& r = autocalResult_;
+			const uint32_t explained = r.ok() || r.rejected ? static_cast<uint32_t>(r.explained * 100.0 + 0.5) + 1u : 0u;
+			a.solveInfo = (explained & kSolveInfoExplainedMask) | ((r.rejected & kSolveInfoRejectMask) << kSolveInfoRejectShift) |
+			              (static_cast<uint32_t>(autocalAttempt_ > 0xFFFF ? 0xFFFF : autocalAttempt_) << kSolveInfoAttemptShift);
 		}
 		if (autocalState_ != AutocalState::Idle && (autocalState_ != AutocalState::Capturing || autocalLiveValid_)) {
 			const AutocalResult& r = autocalResult_;
@@ -1235,15 +1292,27 @@ void Service::run() {
 					lastDof_ = dof;
 					const double latency = settings_.tracker.latency;
 					if (latency > 0) {
-						// The rig lags the telemetry: hold each sample back until the rig has caught up.
+						// The rig lags the telemetry: hold each sample back until the rig has caught up. The
+						// vibration filter delays the axes it works on by itself; that part of the wait is
+						// already served, so those axes are held back less (never less than not at all).
 						delayLine_.emplace_back(now, dof);
-						bool due = false;
-						while (!delayLine_.empty() && delayLine_.front().first <= now - latency) {
-							dof = delayLine_.front().second;
-							delayLine_.pop_front();
-							due = true;
+						double hold[kDofCount];
+						for (size_t i = 0; i < kDofCount; ++i) {
+							const double filterDelay =
+								settings_.stabilizer.enabled ? Stabilizer::delayFor(settings_.stabilizer.strength, settings_.stabilizer.factor[i]) : 0.0;
+							hold[i] = latency > filterDelay ? latency - filterDelay : 0.0;
 						}
-						if (due) engine_.updateVirtual(dof, now);
+						// entries older than the longest wait are only needed until a newer one is that old too
+						while (delayLine_.size() > 1 && delayLine_[1].first <= now - latency) delayLine_.pop_front();
+						if (delayLine_.front().first <= now - latency) {
+							for (size_t i = 0; i < kDofCount; ++i) {
+								const double wanted = now - hold[i];
+								size_t k = delayLine_.size() - 1;
+								while (k > 0 && delayLine_[k].first > wanted) --k;
+								dof[i] = delayLine_[k].second[i];
+							}
+							engine_.updateVirtual(dof, now);
+						}
 					} else {
 						// The telemetry lags the rig: the sample describes an earlier moment; the engine extrapolates.
 						delayLine_.clear();

@@ -8,7 +8,7 @@ wizard and the tools actually print. Start with the first section: it tells you 
 | Source | How | What it tells you |
 |---|---|---|
 | Driver status | `ovrmc-ctl status` | Enabled, Hooked, Active, Calibrated, HMD seen, Tracker connected, the last message, pose rate, hook time. |
-| Driver log | `%LOCALAPPDATA%\OpenVR-MotionCompensation\driver.log` | Everything the driver did since SteamVR started. Rewritten on every start, so copy it before restarting. |
+| Driver log | `%LOCALAPPDATA%\OpenVR-MotionCompensation\driver.log` | Everything the driver did since SteamVR started. Rewritten on every start, so copy it before restarting. Each automatic calibration leaves one line, "Automatic calibration attempt N …", see [Calibration failed](#calibration-failed). |
 | Verbose log | `CTRL+SHIFT+SEMICOLON`, or `[debug] log_verbose = 1` | Adds debug-level lines. |
 | Devices | `ovrmc-ctl devices` | Every device the driver has seen, with class, role (reference / compensated) and serial. |
 | Calibration recordings | `…\OpenVR-MotionCompensation\autocal\recording_*.csv` | Telemetry and headset pose of each automatic-calibration solve. |
@@ -140,8 +140,25 @@ Simple calibration (`CTRL+DEL`):
 | "Calibration failed: no data from the reference tracker" | Physical tracker without data | See "No telemetry". |
 | "Calibration failed: locked reference pose is invalid" | `load_ref_pose_from_file = 1` but `cor_*` is not a valid pose | Release the pose (`CTRL+SHIFT+END`), calibrate, lock again; or run the wizard. |
 
-Automatic calibration. The driver logs "Automatic calibration failed (reason N)" and the wizard
-shows "That did not work yet" with the text below.
+Automatic calibration. For every recording that is solved the driver writes one line to
+`driver.log`, whether it worked or not. It is the first thing to ask a user for:
+
+```
+[INFO ] Automatic calibration attempt 3 (measured with the headset): FAILED - the rig's movement explains only 31 % of the headset's movement (needs 50 %) | headset movement 21.4 -> 14.9 mm RMS, 3.10 -> 2.60 deg, explained 31 % | gains roll 0.870 pitch 1.120 | latency 48 ms | reference point 0.62 m from the headset (right up forward determined) | 5210 samples in 26.0 s | telemetry range yaw 0.0 roll 9.8 pitch 9.6 deg, sway 0 surge 0 heave 0 mm
+[INFO ] Automatic calibration attempt 4 (measured with the headset): solved | headset movement 22.1 -> 1.1 mm RMS, 3.20 -> 0.21 deg, explained 98 % | gains roll 0.991 pitch 1.004 | latency 63 ms | …
+```
+
+| Part | Meaning |
+|---|---|
+| attempt N | Counts the solves since SteamVR started. |
+| headset movement a -> b | How far the headset moved in the recording, and how far it would still move with the solved calibration applied. |
+| explained | Share of the headset's movement that the rig's reported movement explains. Below 50 % the recording is rejected: the head moved by itself, or the telemetry belongs to another rig. |
+| gains | Solved factor per axis between reported and real movement. Outside 0.2 – 5 the recording is rejected. |
+| reference point … from the headset | More than 3 m is rejected. |
+| samples, telemetry range | How much was recorded and how far each axis moved. |
+
+The wizard shows "That did not work yet" with the text below, the measured figure, and a count of
+the attempts.
 
 | N | Name | Wizard text (shortened) | What the solver saw | Fix |
 |---|---|---|---|---|
@@ -158,6 +175,9 @@ Other wizard messages on the way:
 | "The driver did not start recording: …" | The driver did not enter the recording state within 2 s. Read the appended driver message. |
 | "The rig has not moved yet. In SimHub open "VR MC Monitor" and press "Start roll test"…" | 20 s without movement. |
 | "The test moves could not be started: …" | The built-in sender could not open its socket. |
+| "Hold your head still: it is moving about N mm against the seat…" | Over the last two seconds the headset moved more than 6 mm beyond what the rig's movement explains, for three seconds or longer. |
+| "Slowing the test moves down" | Eight seconds of the above in one recording with the built-in sender. The rig is stopped and the recording starts again at half speed. |
+| "Attempt N did not work: Calibration failed: …" (physical tracker) | The calibration at rest failed; the page counts the presses and repeats the driver's reason. |
 | A sender failure message | The rig did not respond to the sender. Check that the right game ("DiRT Rally 2.0") is selected in the motion software, that its UDP port is 20777 (SRS: 33001), and that no other program occupies it. |
 | "The previous test moves did not stop in time." | The sender was still ramping down after 6 s. Try again. |
 | "The result could not be applied: …" | The driver did not report Applied and Active within 4 s, usually because no telemetry arrived at that moment. |

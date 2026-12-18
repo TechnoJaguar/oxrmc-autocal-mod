@@ -23,6 +23,7 @@ struct MotionCommand {
 	double time = 0;          // seconds since the sender started (monotonic, always increasing)
 	double rollDeg = 0;       // car body roll
 	double pitchDeg = 0;      // car body pitch
+	double yawDeg = 0;        // car heading relative to its direction of travel (slip angle)
 	double lateralG = 0;
 	double longitudinalG = 0;
 	bool fromSrs = false;     // decoders: which protocol the command came from
@@ -56,9 +57,11 @@ inline double getFloat(const uint8_t* packet, size_t offset) {
 // software differentiating one field against another (acceleration from velocity deltas, speed
 // from position deltas, ...) sees no inconsistency, which would show up as jerk on the rig.
 //
-// World frame: Y up, the car heads along +Z and never yaws; lateral axis +X. The car is pushed
-// sideways / lengthways by the commanded accelerations (it slides, it does not steer) and its body
-// leans in proportion to them (a roll / pitch gradient, like a real car on its suspension).
+// World frame: Y up, the car travels along +Z; lateral axis +X. The car is pushed sideways /
+// lengthways by the commanded accelerations (it slides, it does not steer) and its body leans in
+// proportion to them (a roll / pitch gradient, like a real car on its suspension). For the yaw test
+// the body turns about the vertical axis while the car keeps travelling the same way: it slides at
+// a slip angle, like a car on ice. That needs no sideways acceleration, so yaw stays independent of roll.
 // ASSUMPTION (unverified against the game): DiRT Rally 2.0's lateral / longitudinal g fields are the
 // kinematic acceleration along the car's lateral / forward axes in g, WITHOUT a gravity component.
 struct VehicleState {
@@ -67,6 +70,8 @@ struct VehicleState {
 	double vel[3]{0, 0, 20.0}; // m/s, world = d(pos)/dt
 	double acc[3]{};           // m/s^2, world = d(vel)/dt
 	double rollDeg = 0, pitchDeg = 0;
+	double yawDeg = 0;         // heading of the body about the vertical axis (0 = along +Z)
+	double lateralVelocity = 0;// m/s, vel along the car's level lateral axis (the slip)
 	double lat[3]{1, 0, 0};    // car's lateral unit vector ("roll vector")
 	double fwd[3]{0, 0, 1};    // car's forward unit vector ("pitch vector")
 	double lateralG = 0, longitudinalG = 0; // acc projected on lat / fwd, in g
@@ -84,12 +89,16 @@ public:
 
 	const VehicleState& state() const { return s_; }
 
-	// Advances by dt seconds under the commanded accelerations (in g). The commands must be smooth.
-	void step(double dt, double lateralCommandG, double longitudinalCommandG) {
+	// Advances by dt seconds under the commanded accelerations (in g, along the car's own level axes) and
+	// the commanded heading (degrees). The commands must be smooth.
+	void step(double dt, double lateralCommandG, double longitudinalCommandG, double yawCommandDeg = 0.0) {
 		if (!(dt > 0)) return;
 		VehicleState& s = s_;
-		const double ax = lateralCommandG * kGravity - kLeak * s.vel[0];
-		const double az = longitudinalCommandG * kGravity - kLeak * (s.vel[2] - kCruise);
+		const double kDeg = 3.14159265358979323846 / 180.0;
+		const double cy = std::cos(yawCommandDeg * kDeg), sy = std::sin(yawCommandDeg * kDeg);
+		const double lat0[3] = {cy, 0.0, -sy}, fwd0[3] = {sy, 0.0, cy}; // the car's level lateral / forward axes
+		const double ax = (lateralCommandG * lat0[0] + longitudinalCommandG * fwd0[0]) * kGravity - kLeak * s.vel[0];
+		const double az = (lateralCommandG * lat0[2] + longitudinalCommandG * fwd0[2]) * kGravity - kLeak * (s.vel[2] - kCruise);
 		// constant acceleration over the tick: position and velocity stay exactly consistent
 		s.pos[0] += s.vel[0] * dt + 0.5 * ax * dt * dt;
 		s.pos[2] += s.vel[2] * dt + 0.5 * az * dt * dt;
@@ -107,18 +116,22 @@ public:
 			const double deg = kBodyDegPerG * g;
 			return deg > kMaxBodyDeg ? kMaxBodyDeg : (deg < -kMaxBodyDeg ? -kMaxBodyDeg : deg);
 		};
-		s.rollDeg = lean(ax / kGravity);
-		s.pitchDeg = lean(az / kGravity);
-		const double kDeg = 3.14159265358979323846 / 180.0;
+		s.rollDeg = lean((ax * lat0[0] + az * lat0[2]) / kGravity);
+		s.pitchDeg = lean((ax * fwd0[0] + az * fwd0[2]) / kGravity);
+		s.yawDeg = yawCommandDeg;
+		s.lateralVelocity = s.vel[0] * lat0[0] + s.vel[2] * lat0[2];
 		const double roll = s.rollDeg * kDeg, pitch = s.pitchDeg * kDeg;
-		// pitch about the lateral axis, then roll about the forward axis: orthonormal by construction
+		// pitch about the lateral axis, then roll about the forward axis, then the heading about the vertical:
+		// orthonormal by construction
 		const double up[3] = {0.0, std::cos(pitch), -std::sin(pitch)};
-		s.fwd[0] = 0.0;
-		s.fwd[1] = std::sin(pitch);
-		s.fwd[2] = std::cos(pitch);
-		s.lat[0] = std::cos(roll);
-		s.lat[1] = up[1] * std::sin(roll);
-		s.lat[2] = up[2] * std::sin(roll);
+		const double fwdLevel[3] = {0.0, std::sin(pitch), std::cos(pitch)};
+		const double latLevel[3] = {std::cos(roll), up[1] * std::sin(roll), up[2] * std::sin(roll)};
+		s.fwd[0] = fwdLevel[0] * cy + fwdLevel[2] * sy;
+		s.fwd[1] = fwdLevel[1];
+		s.fwd[2] = -fwdLevel[0] * sy + fwdLevel[2] * cy;
+		s.lat[0] = latLevel[0] * cy + latLevel[2] * sy;
+		s.lat[1] = latLevel[1];
+		s.lat[2] = -latLevel[0] * sy + latLevel[2] * cy;
 		s.lateralG = (s.acc[0] * s.lat[0] + s.acc[2] * s.lat[2]) / kGravity;
 		s.longitudinalG = (s.acc[0] * s.fwd[0] + s.acc[2] * s.fwd[2]) / kGravity;
 	}
@@ -173,6 +186,7 @@ inline bool parseDirtPacket(const uint8_t* data, size_t size, MotionCommand& out
 	const double cp = std::cos(out.pitchDeg / kRad);
 	const double sr = cp > 1e-6 ? latY / cp : 0.0;
 	out.rollDeg = std::asin(sr > 1 ? 1 : (sr < -1 ? -1 : sr)) * kRad;
+	out.yawDeg = std::atan2(getFloat(data, dirt::kPitchX), getFloat(data, dirt::kPitchZ)) * kRad;
 	return std::isfinite(out.time) && std::isfinite(out.lateralG) && std::isfinite(out.longitudinalG);
 }
 
@@ -202,12 +216,13 @@ inline void buildSrsPacket(const VehicleState& c, SrsPacket& p) {
 	std::strncpy(p.vehicleName, "Calibration", sizeof(p.vehicleName) - 1);
 	std::strncpy(p.location, "Test moves", sizeof(p.location) - 1);
 	p.speed = static_cast<float>(c.speed);
-	p.lateralVelocity = static_cast<float>(c.vel[0]);
+	p.lateralVelocity = static_cast<float>(c.lateralVelocity);
 	p.rpm = 3000.0f;
 	p.maxRpm = 7000.0f;
 	p.gear = 3;
 	p.pitch = static_cast<float>(c.pitchDeg);
 	p.roll = static_cast<float>(c.rollDeg);
+	p.yaw = static_cast<float>(c.yawDeg);
 	// same single state as the angles: lean = body gradient * these accelerations (units assumed: g, m/s; unverified)
 	p.lateralAcceleration = static_cast<float>(c.lateralG);
 	p.longitudinalAcceleration = static_cast<float>(c.longitudinalG);
@@ -222,9 +237,10 @@ inline bool parseSrsPacket(const uint8_t* data, size_t size, MotionCommand& out)
 	out.fromSrs = true;
 	out.rollDeg = p.roll;
 	out.pitchDeg = p.pitch;
+	out.yawDeg = p.yaw;
 	out.lateralG = p.lateralAcceleration;
 	out.longitudinalG = p.longitudinalAcceleration;
-	return std::isfinite(out.rollDeg) && std::isfinite(out.pitchDeg);
+	return std::isfinite(out.rollDeg) && std::isfinite(out.pitchDeg) && std::isfinite(out.yawDeg);
 }
 
 } // namespace ovrmc::wizard

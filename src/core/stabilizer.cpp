@@ -33,6 +33,12 @@ double Stabilizer::cutoffFor(double strength, double dofFactor) {
 	return std::max(0.0, 12.5 / (2.0 * k + 0.1) - 12.5 / 2.1);
 }
 
+double Stabilizer::delayFor(double strength, double dofFactor) {
+	const double fc = cutoffFor(std::clamp(std::isfinite(strength) ? strength : 0.0, 0.0, 1.0), std::isfinite(dofFactor) ? dofFactor : 1.0);
+	// H(s) = wc^2 / (s^2 + sqrt(2) wc s + wc^2): phase -sqrt(2) w / wc for w << wc
+	return fc > 0.0 ? std::sqrt(2.0) / (2.0 * kPi * fc) : 0.0;
+}
+
 void Stabilizer::configure(double strength, const Dof& factor) {
 	strength = std::clamp(std::isfinite(strength) ? strength : 0.0, 0.0, 1.0);
 	for (int i = 0; i < kDofCount; ++i) {

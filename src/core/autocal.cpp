@@ -15,6 +15,8 @@
 #include "autocal.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <vector>
 #include "virtual_tracker.h"
 
@@ -39,9 +41,9 @@ constexpr double kNoiseFloor = 3e-4;       // m, lower bound of the residual sca
 constexpr double kCorPriorSigma = 0.5;     // m, very weak prior keeping unobservable COR directions tame
 constexpr double kCorStdMax = 0.025;       // m, predicted std above which a COR component is "undetermined"
 constexpr double kMinHmdMotion = 0.2;      // headset must show at least this fraction of the telemetry motion
-constexpr double kGainMin = 0.2, kGainMax = 5.0; // plausible |gain|
-constexpr double kMaxCorDistance = 3.0;    // m, plausible COR distance from the headset
-constexpr double kMinExplained = 0.5;      // fraction of (whitened) headset motion the model must explain
+constexpr double kGainMin = kAutocalGainMin, kGainMax = kAutocalGainMax; // plausible |gain|
+constexpr double kMaxCorDistance = kAutocalMaxCorDistance; // m, plausible COR distance from the headset
+constexpr double kMinExplained = kAutocalMinExplained;     // fraction of (whitened) headset motion the model must explain
 constexpr int kMaxP = 17;                  // c(3) mount(6) heading(1) gains(6) latency(1)
 
 bool isRotational(int dof) { return dof == kYaw || dof == kRoll || dof == kPitch; }
@@ -653,6 +655,9 @@ AutocalResult Autocal::solve() const {
 	AutocalResult res;
 	const TrackerType type = im.cfg.type;
 	const double offYaw = im.cfg.offsetYaw * kDegToRad;
+	res.samples = static_cast<int>(im.s.size());
+	res.duration = im.any ? im.tMax - im.tMin : 0.0;
+	res.telemetryRange = im.range();
 
 	// ---- classification that needs no solving ----
 	if (static_cast<int>(im.s.size()) < kMinSamples || !im.any || im.tMax - im.tMin < kMinDuration) {
@@ -1102,17 +1107,91 @@ AutocalResult Autocal::solve() const {
 	metrics(prep, type, cx.cp, res, res.rmsAfter, res.rmsRotAfter, &res.rmsBefore, &res.rmsRotBefore);
 
 	// ---- plausibility ----
-	bool bad = !isFinite(res.cor.p) || !isFinite(res.cor.q) || !isFinite(res.hmdNeutral.p) || !isFinite(res.hmdNeutral.q) ||
-	           !std::isfinite(res.latency) || !std::isfinite(res.rmsAfter) || !std::isfinite(res.rmsRotAfter) ||
-	           !std::isfinite(explained);
-	for (int a = 0; a < cx.nEx && !bad; ++a) {
+	// Every check is evaluated, so that the log and the user are told all that was wrong with the recording.
+	const bool finite = isFinite(res.cor.p) && isFinite(res.cor.q) && isFinite(res.hmdNeutral.p) && isFinite(res.hmdNeutral.q) &&
+	                    std::isfinite(res.latency) && std::isfinite(res.rmsAfter) && std::isfinite(res.rmsRotAfter) &&
+	                    std::isfinite(explained);
+	if (!finite) res.rejected |= kAutocalRejectNotFinite;
+	for (int a = 0; a < cx.nEx; ++a) {
 		const double g = std::fabs(x.g[cx.ex[a]]);
-		if (!(g >= kGainMin && g <= kGainMax)) bad = true;
+		if (!(g >= kGainMin && g <= kGainMax)) res.rejected |= kAutocalRejectGain;
 	}
-	if (!bad && length(res.cor.p - res.hmdNeutral.p) > kMaxCorDistance) bad = true;
-	if (!bad && explained < kMinExplained) bad = true;
-	if (bad) res.failure = AutocalFailure::Inconsistent;
+	res.explained = std::isfinite(explained) ? std::clamp(explained, 0.0, 1.0) : 0.0;
+	res.corDistance = finite ? length(res.cor.p - res.hmdNeutral.p) : 0.0;
+	if (finite && res.corDistance > kMaxCorDistance) res.rejected |= kAutocalRejectCorDistance;
+	if (finite && explained < kMinExplained) res.rejected |= kAutocalRejectExplained;
+	if (res.rejected) res.failure = AutocalFailure::Inconsistent;
 	return res;
+}
+
+// ---- reporting --------------------------------------------------------------------------------
+namespace {
+
+const char* const kDofName[kDofCount] = {"sway", "surge", "heave", "yaw", "roll", "pitch"};
+
+void appendf(std::string& out, const char* format, ...) {
+	char buffer[256];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(buffer, sizeof(buffer), format, args);
+	va_end(args);
+	out += buffer;
+}
+
+} // namespace
+
+std::string autocalFailureReason(const AutocalResult& r) {
+	std::string out;
+	auto part = [&out]() -> std::string& {
+		if (!out.empty()) out += "; ";
+		return out;
+	};
+	switch (r.failure) {
+	case AutocalFailure::None: break;
+	case AutocalFailure::TooFewSamples: appendf(out, "the recording is too short (%d samples in %.1f s)", r.samples, r.duration); break;
+	case AutocalFailure::NoRigMotion: out = "the motion software reported no movement"; break;
+	case AutocalFailure::NoHeadsetMotion: out = "the motion software reported movement but the headset did not move with it"; break;
+	case AutocalFailure::Inconsistent:
+		if (r.rejected & kAutocalRejectExplained)
+			appendf(part(), "the rig's movement explains only %.0f %% of the headset's movement (needs %.0f %%)", r.explained * 100.0,
+			        kAutocalMinExplained * 100.0);
+		if (r.rejected & kAutocalRejectGain)
+			for (int j = 0; j < kDofCount; ++j) {
+				const double g = std::fabs(r.gain[j]);
+				if (r.solved[j] && !(g >= kAutocalGainMin && g <= kAutocalGainMax))
+					appendf(part(), "%s moves %.2f times what is reported (allowed %.1f to %.0f)", kDofName[j], r.gain[j], kAutocalGainMin,
+					        kAutocalGainMax);
+			}
+		if (r.rejected & kAutocalRejectCorDistance)
+			appendf(part(), "the reference point came out %.1f m from the headset (limit %.0f m)", r.corDistance, kAutocalMaxCorDistance);
+		if (r.rejected & kAutocalRejectNotFinite) part() += "the fit gave no usable numbers";
+		if (out.empty()) out = "the headset did not follow the rig";
+		break;
+	}
+	return out;
+}
+
+std::string autocalSummary(const AutocalResult& r) {
+	std::string out = r.ok() ? "solved" : "FAILED - " + autocalFailureReason(r);
+	const bool fitted = r.ok() || r.rejected != 0;
+	if (fitted) {
+		appendf(out, " | headset movement %.1f -> %.1f mm RMS, %.2f -> %.2f deg, explained %.0f %%", r.rmsBefore * 1000.0, r.rmsAfter * 1000.0,
+		        r.rmsRotBefore * kRadToDeg, r.rmsRotAfter * kRadToDeg, r.explained * 100.0);
+		out += " | gains";
+		bool any = false;
+		for (int j = 0; j < kDofCount; ++j)
+			if (r.solved[j]) {
+				appendf(out, " %s %.3f", kDofName[j], r.gain[j]);
+				any = true;
+			}
+		if (!any) out += " none solved";
+		appendf(out, " | latency %.0f ms | reference point %.2f m from the headset (%s%s%s determined)", r.latency * 1000.0, r.corDistance,
+		        r.corRightDetermined ? "right " : "", r.corUpDetermined ? "up " : "", r.corForwardDetermined ? "forward" : "");
+	}
+	appendf(out, " | %d samples in %.1f s | telemetry range yaw %.1f roll %.1f pitch %.1f deg, sway %.0f surge %.0f heave %.0f mm", r.samples,
+	        r.duration, r.telemetryRange[kYaw], r.telemetryRange[kRoll], r.telemetryRange[kPitch], r.telemetryRange[kSway],
+	        r.telemetryRange[kSurge], r.telemetryRange[kHeave]);
+	return out;
 }
 
 } // namespace ovrmc

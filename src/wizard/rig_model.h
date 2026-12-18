@@ -48,6 +48,7 @@ struct RigConfig {
 	// "profile" of the motion software: game telemetry -> rig command
 	double rollDegPerG = 10.0, pitchDegPerG = 9.0; // DiRT packets: from lateral / longitudinal g
 	double degPerDeg = 0.7;                        // SRS API packets: from the car's roll / pitch angle
+	double yawDegPerDeg = 0.0;                     // rig yaw per degree of the car's heading / slip angle; 0 = the rig has no yaw axis
 	bool invertRoll = false, invertPitch = false;
 	double selfTestRollDeg = 5.0, selfTestPitchDeg = 4.0;
 	// SimHub-style telemetry: the motion software reports the movement of a reference point (e.g. the
@@ -147,7 +148,7 @@ private:
 	void advance() {
 		time_ += kStep;
 		// ---- motion software: target for roll / pitch
-		double targetRoll = 0, targetPitch = 0;
+		double targetRoll = 0, targetPitch = 0, targetYaw = 0;
 		{
 			std::lock_guard lock(mutex_);
 			if (selfTest_) {
@@ -164,6 +165,7 @@ private:
 					const double pitch = c.fromSrs ? cfg_.degPerDeg * c.pitchDeg : cfg_.pitchDegPerG * c.longitudinalG;
 					targetRoll += cfg_.invertRoll ? -roll : roll;
 					targetPitch += cfg_.invertPitch ? -pitch : pitch;
+					targetYaw += cfg_.yawDegPerDeg * c.yawDeg;
 				}
 			}
 		}
@@ -177,6 +179,7 @@ private:
 		};
 		follow(telemetry_[4], targetRoll);
 		follow(telemetry_[5], targetPitch);
+		if (cfg_.yawDegPerDeg != 0) follow(telemetry_[3], targetYaw);
 
 		// Coupled translations: movement of the reference point s under the reported rotation q, in the
 		// convention of the driver's model  x' = q * (x + d)  ->  d = s - q^-1 * s.

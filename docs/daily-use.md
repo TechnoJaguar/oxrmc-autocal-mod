@@ -190,6 +190,20 @@ The axis buttons on the vibration-filter page set the factor to 1 (filtered) or 
 compensated at all. Start around 0.3–0.5 on the affected axes only, and stop when the jitter is
 gone.
 
+**The delay, and what the driver does about it.** For slow movement the filter delays an axis by
+`0.225 / cut-off` seconds: about 6 ms at k = 0.10, 15 ms at 0.25, 42 ms at 0.50 and 118 ms at 0.75.
+The automatic calibration cannot see this delay, because it records the telemetry unfiltered. With
+a telemetry source whose rig reacts later than it is reported (`telemetry_latency_ms` above 0, the
+usual case) the driver already holds each sample back by that time. A filtered axis is held back
+less, by the filter's own delay, so the two do not add up. Only the part of the filter delay that
+is longer than the rig's reaction time is left, and shows as the picture trailing fast moves. The
+vibration filter page says how much that is for your rig. Measured on the simulated rig (reaction
+time 65 ms, filter at 0.50 on all axes): 0.9 mm RMS left over with the filter off, 2.3 mm with the
+filter on and no correction, 1.0 mm with the correction.
+
+**Default.** The setup wizard switches the filter on at strength 0.5 on all axes unless you choose
+otherwise on its "Test options" page. The ini default stays off.
+
 ### Translation and rotation filters
 
 General smoothing of the reference position and orientation.

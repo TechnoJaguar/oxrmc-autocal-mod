@@ -162,11 +162,21 @@ The rig has to tilt left/right and forward/back a few times. A few degrees is en
 
 | Choice | What happens |
 |---|---|
-| "I'll start the test in my motion software" | You run the test yourself. In SimHub: "VR MC Monitor", press "Start roll test", then "Start pitch test". Any roll and pitch test works, and so does slowly moving the sliders by hand. Recording starts at once. |
+| "I'll start the test in my motion software" | You run the test yourself. In SimHub: "VR MC Monitor", press "Start roll test", then "Start pitch test", and a yaw test if your rig has a yaw or traction-loss axis. Any roll and pitch test works, and so does slowly moving the sliders by hand. Recording starts at once. |
 | "Move the rig for me (as DiRT Rally 2.0)" | The wizard sends DiRT Rally 2.0 UDP telemetry to `127.0.0.1:20777`. Select "DiRT Rally 2.0" as the game in SimHub or FlyPT Mover first. |
 | "Move the rig for me (Sim Racing Studio)" | The wizard sends Sim Racing Studio API packets to `127.0.0.1:33001`. |
 
 The two "for me" choices lead to a safety page first.
+
+The line above the buttons shows the test options, for example "Test options: vibration filter on
+(50 %) · test moves of 5.0° at normal speed". **Test options** opens a page to change them:
+
+| Option | Default | Meaning |
+|---|---|---|
+| Vibration filter | On, strength 50 % | Switches the [vibration filter](daily-use.md#vibration-filter) on before the test. If you already run the filter at another strength, that strength is kept. The filter does not change the test moves or the measurement: the solver reads what your motion software reports, unfiltered. It is set here so that the check in step 7 measures the compensation the way you will use it. You can change it again on the last page. |
+| Filter strength | 50 % | 5 – 95 % in steps of 5. The page says how much delay the strength adds (about 42 ms at 50 %). |
+| Size of the test moves | 5.0° | 2 – 6° per axis, built-in sender only. Bigger moves give a more accurate result. |
+| Test moves at half speed | Off | Built-in sender only. Every move takes twice as long, so the rig reaches the same angles with half the speed and a quarter of the acceleration. The recording and the check take twice as long. |
 
 > "Move the rig for me (as DiRT Rally 2.0)" has been tested on a real rig through SimHub. The Sim
 > Racing Studio mode has only run against the simulator.
@@ -181,10 +191,14 @@ reach. **All clear - start moving** needs a deliberate press (3 seconds of gaze)
 What the sender does:
 
 - It starts at one tenth of its hard cap and raises the amplitude slowly while it watches the rig
-  pose your motion software publishes. The target is 4° of rig movement per axis (settable 2–6°).
+  pose your motion software publishes. The target is 5° of rig movement per axis (settable 2–6°).
+- It moves roll, then pitch, then tries **yaw**, then all of them together. Yaw is commanded as a
+  slip angle of the car (the car's heading turns while it keeps travelling straight), which is what
+  drives a yaw or traction-loss axis in most motion profiles. A rig that does not answer on yaw
+  within about 6 seconds is left alone: the yaw channel is dropped and not tried again.
 - Every move is a windowed sine. Nothing is stepped.
-- The command is capped at 8° of car angle and 0.5 g, whatever the rig does. Without a measured
-  response it never goes above half of that.
+- The command is capped at 8° of car angle, 0.5 g and 10° of slip angle, whatever the rig does.
+  Without a measured response it never goes above half of that.
 - It stops by itself, ramping to neutral in about 1.2 seconds, when the rig does not respond, when
   the wizard or driver goes away, when the headset is no longer tracked, and when you press `Esc`
   or Cancel.
@@ -209,6 +223,7 @@ recording. The page shows:
 | Element | Meaning |
 |---|---|
 | Pitch and roll bars | Peak-to-peak rig angle seen so far. A bar is "done" at 1.5°; the bar is full at 4°. A yaw bar appears only if the rig turns by 0.5° or more. |
+| "Your own head movement" | Appears with the live estimate when your headset does the measuring. How much your head moved against the seat over the last two seconds, beyond what the rig's movement explains: "still" below 3 mm, "a little" up to 6 mm, "moving" above. |
 | "Headset travel" | How far the headset moved, full at 30 mm. With a probe it reads "Controller travel". |
 | "Recorded" | Seconds recorded against the time needed. |
 | Live estimate | "Pivot so far: 62 cm below and 20 cm behind your headset · roll inverted · delay 35 ms". Updated about once a second. |
@@ -236,6 +251,18 @@ Fallbacks, so the page never hangs:
 With small moves the page says "Bigger moves give a more accurate result: 3° or more of roll and
 pitch is ideal. Run the tests again with a larger amplitude, or simply wait - it continues by
 itself."
+
+**Holding your head still.** If "Your own head movement" stays above 6 mm for three seconds, the
+status line reads "Hold your head still: it is moving about 9 mm against the seat. Rest it firmly
+against the headrest - the measurement follows your headset." With the built-in sender, eight
+seconds of this within one recording make the wizard stop the rig and show "Slowing the test moves
+down": "Your head has been moving a lot against the seat, so I'm going to slow the rig's test
+moves down to 50 %. The test will take longer, but the moves should be less jerky and easier to
+sit through." After the notice and a new countdown the recording starts again at half speed. With
+your own motion software the wizard cannot slow anything down and only shows the warning.
+
+**Yaw.** With the built-in sender on a rig that answers on yaw, the wizard also waits for the yaw
+move to be recorded (a yaw bar appears) and the time limits are about a third longer.
 
 With the built-in sender the title first reads "Warming up": the ramp-up is not used for the
 solve, because a pivot solved from tiny angles is limited by noise. When the amplitude has
@@ -276,8 +303,17 @@ Further lines:
 
 **Apply** continues. **Record again** repeats the recording.
 
-If the solve failed the page is titled "That did not work yet" and explains why. The four reasons
-are listed in [troubleshooting.md](troubleshooting.md#calibration-failed).
+If the solve failed the page is titled "That did not work yet" and explains why. From the second
+rejected recording on, the title counts them ("That did not work yet (attempt 2)"). Below the
+explanation the page shows what was measured, for example "Measured: the rig's movement explained
+only 31 % of your headset's movement (at least 50 % is needed)", and the last two earlier attempts
+with their reasons. The four reasons are listed in
+[troubleshooting.md](troubleshooting.md#calibration-failed).
+
+When the headset did not follow the rig and the built-in sender is moving it, the page adds "The
+next try moves the rig at half speed. It takes longer, but the moves are gentler and it is easier
+to keep your head still", and **Record again** does that. After two such rejections it suggests
+letting a controller on the seat do the measuring (step 3b).
 
 ### 6b. "One question"
 
@@ -304,7 +340,8 @@ The rig has to move again while compensation is on:
 
 - With your own motion software: "Start a test move again in your motion software (roll or pitch
   test). Keep your head still against the seat."
-- With the built-in sender: countdown, then it moves by itself.
+- With the built-in sender: countdown, then it moves by itself, all calibrated axes together and at
+  the speed of the recording. At half speed the check lasts twice as long.
 - With a tracker: "Move the rig now (any test move) and keep your head still against the seat."
 
 Measuring starts when the rig's rotation telemetry has changed by 0.5°. It lasts 15 seconds and
@@ -430,7 +467,10 @@ Useful options:
 | `--force` | Run even if setup was completed. If a wizard is already running, it is asked to show the setup. |
 | `--desktop` | Desktop window only, no VR overlay. |
 | `--demo` | No driver needed: runs against a built-in simulated rig. Good for looking at the pages. |
-| `--target-deg <2..6>` | Rig amplitude the built-in sender aims for. Default 4. |
+| `--target-deg <2..6>` | Rig amplitude the built-in sender aims for. Default 5. |
+| `--slow` | Start with the test moves at half speed. |
+| `--no-yaw-test` | The built-in sender does not try the yaw axis. |
+| `--filter on\|off` | Vibration filter for the calibration. Default on. |
 | `--sender-port <n>` | UDP port for the built-in sender. Default 20777 (DiRT) or 33001 (SRS). |
 | `--sender-rate <60..1000>` | Packet rate of the sender in Hz. Default 333. |
 | `--verify-seconds <3..120>` | Length of the check. Default 15. |

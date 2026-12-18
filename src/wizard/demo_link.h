@@ -38,6 +38,10 @@ public:
 	bool telemetryLive = true;         // the motion software publishes its memory-mapped file
 	bool anyTelemetryType = false;     // demo app: whichever source is picked delivers the simulated rig's telemetry
 	uint32_t failNextSolve = 0;        // AutocalFailure to report on the next solve (0 = none)
+	int failSolves = 0;                // ... and on this many solves after it (the same failure)
+	uint32_t failExplainedPercent = 31;// "Inconsistent": share of the headset movement the rig explained
+	double headMotionMm = 1.0;         // the user's own head movement published with the running estimate (< 0: not published)
+	int solves = 0;                    // AutocalCommand::Solve received while capturing
 	double residualMm[4] = {1.2, 1.2, 1.2, 1.2}; // verification result per verification run
 	bool verifyWorks = true;           // false: verification never accumulates (physical tracker today)
 	std::map<std::string, std::string> values; // every setValue() received
@@ -158,6 +162,7 @@ public:
 				const double t = std::floor(duration_);
 				const double wander = 6.0 * std::exp(-(t - 6.0) / 2.5);
 				a.flags |= kAutocalLiveEstimate;
+				if (headMotionMm >= 0) a.headMotion = static_cast<uint32_t>(headMotionMm * 10.0 + 0.5) + 1u;
 				rig_.truthOffsets(a.pivotForward, a.pivotDown, a.pivotRight);
 				a.pivotDown += wander * std::cos(t);
 				a.pivotForward += 0.6 * wander * std::sin(1.7 * t);
@@ -295,11 +300,15 @@ public:
 			double rot = 0;
 			for (size_t i = 3; i < 6; ++i) rot = std::fmax(rot, max_[i] - min_[i]);
 			uint32_t failure = failNextSolve;
-			failNextSolve = 0;
+			if (failSolves > 0) --failSolves;
+			else failNextSolve = 0;
+			++solves;
 			if (!failure && samples_ < 400) failure = 1; // TooFewSamples
 			if (!failure && rot < 0.5) failure = 2;      // NoRigMotion
+			a.solveInfo = static_cast<uint32_t>(solves) << kSolveInfoAttemptShift;
 			if (failure) {
 				a.failure = failure;
+				if (failure == 4) a.solveInfo |= (failExplainedPercent + 1u) | (kAutocalRejectExplained << kSolveInfoRejectShift);
 				state_ = AutocalState::Failed;
 				say("Automatic calibration failed");
 				break;
@@ -335,6 +344,7 @@ public:
 			a.rmsAfterMm = 0.9;
 			a.rmsRotBeforeDeg = rot * 0.35;
 			a.rmsRotAfterDeg = 0.15;
+			a.solveInfo |= 97u; // 96 % explained
 			state_ = AutocalState::Solved;
 			say("Automatic calibration solved");
 			break;

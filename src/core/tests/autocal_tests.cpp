@@ -472,6 +472,30 @@ void testTranslations() {
 	}
 }
 
+void testDiagnostics() {
+	TEST("f2. diagnostics of a good solve");
+	const AutocalResult r = run(realisticScenario(TrackerType::FlyPt, 7, false, 0.06));
+	CHECK(r.ok() && r.rejected == 0);
+	CHECK(r.explained > 0.9 && r.explained <= 1.0);
+	CHECK(r.corDistance > 0.2 && r.corDistance < kAutocalMaxCorDistance);
+	CHECK(r.samples > 1000 && r.duration > 10.0);
+	CHECK(autocalFailureReason(r).empty());
+	const std::string summary = autocalSummary(r);
+	std::printf("    log line of a good solve: %s\n", summary.c_str());
+	CHECK(summary.rfind("solved | headset movement", 0) == 0 && summary.find("explained 9") != std::string::npos &&
+	      summary.find("roll") != std::string::npos && summary.find("pitch") != std::string::npos);
+	// a hand-made rejection: every failed check is named
+	AutocalResult bad = r;
+	bad.failure = AutocalFailure::Inconsistent;
+	bad.rejected = kAutocalRejectGain | kAutocalRejectCorDistance | kAutocalRejectNotFinite;
+	bad.gain[kRoll] = 7.25;
+	bad.solved[kRoll] = true;
+	bad.corDistance = 4.2;
+	const std::string reason = autocalFailureReason(bad);
+	CHECK(reason.find("roll moves 7.25 times what is reported") != std::string::npos && reason.find("4.2 m from the headset") != std::string::npos &&
+	      reason.find("no usable numbers") != std::string::npos);
+}
+
 void testNegativeLatency() {
 	TEST("f. negative latency");
 	printHeader();
@@ -489,7 +513,13 @@ void testFailures() {
 	{ // too short
 		Scenario sc = realisticScenario(type, 1, false, 0.06);
 		sc.duration = 1.5;
-		CHECK(run(sc).failure == AutocalFailure::TooFewSamples);
+		const AutocalResult shortRun = run(sc);
+		CHECK(shortRun.failure == AutocalFailure::TooFewSamples);
+		// diagnostics: what was recorded is reported even when nothing was fitted
+		CHECK(shortRun.samples > 0 && shortRun.duration > 1.0 && shortRun.duration < 2.0 && shortRun.rejected == 0);
+		CHECK(autocalFailureReason(shortRun).find("too short") != std::string::npos);
+		CHECK(autocalSummary(shortRun).rfind("FAILED - the recording is too short", 0) == 0);
+		CHECK(autocalSummary(shortRun).find("explained") == std::string::npos); // no fit, no fit figures
 		Autocal ac;
 		ac.reset(trackerSettings(sc));
 		CHECK(ac.solve().failure == AutocalFailure::TooFewSamples);
@@ -499,7 +529,9 @@ void testFailures() {
 		Scenario sc = realisticScenario(type, 2, false, 0.06);
 		sc.published = [](const Dof&) { return Dof{}; };
 		Autocal ac;
-		CHECK(run(sc, &ac).failure == AutocalFailure::NoRigMotion);
+		const AutocalResult flat = run(sc, &ac);
+		CHECK(flat.failure == AutocalFailure::NoRigMotion);
+		CHECK(autocalFailureReason(flat) == "the motion software reported no movement");
 		CHECK(!ac.progress().readyToSolve);
 	}
 	{ // telemetry moving, headset static (only wobble / jitter)
@@ -527,6 +559,16 @@ void testFailures() {
 			const AutocalResult r = ac.solve();
 			if (r.failure != AutocalFailure::Inconsistent) std::printf("    unrelated seed %d -> %s\n", static_cast<int>(seed), failureName(r.failure));
 			CHECK(r.failure == AutocalFailure::Inconsistent);
+			// diagnostics: the rejection names the checks that failed, with the numbers behind them
+			CHECK(r.rejected != 0 && r.samples > 1000 && r.duration > 10.0 && r.telemetryRange[kPitch] > 1.5);
+			CHECK(r.explained >= 0.0 && r.explained <= 1.0);
+			CHECK(((r.rejected & kAutocalRejectExplained) != 0) == (r.explained < kAutocalMinExplained));
+			const std::string reason = autocalFailureReason(r), summary = autocalSummary(r);
+			CHECK(!reason.empty() && summary.rfind("FAILED - " + reason, 0) == 0);
+			if (r.rejected & kAutocalRejectExplained) CHECK(reason.find("% of the headset's movement (needs 50 %)") != std::string::npos);
+			CHECK(summary.find("samples in") != std::string::npos && summary.find("telemetry range yaw") != std::string::npos &&
+			      summary.find("| gains") != std::string::npos && summary.find("latency") != std::string::npos);
+			if (seed == 1) std::printf("    log line of a rejected recording: %s\n", summary.c_str());
 		}
 	}
 	{ // a single posture shift of 3 cm must not fail
@@ -748,6 +790,7 @@ int main() {
 	testSteps();
 	testPitchOnly();
 	testTranslations();
+	testDiagnostics();
 	testNegativeLatency();
 	testFailures();
 	testRoundTrip();

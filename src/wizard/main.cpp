@@ -18,13 +18,18 @@
 //   --no-countdown     skip the 3 s countdown before the wizard moves the rig itself (tests)
 //   --report <path>    write the WIZARD_RESULT line to this file (it is also printed to stdout)
 //   --sender-port <n>  UDP port for the built-in telemetry sender (default: 20777 DiRT / 33001 SRS)
-//   --target-deg <x>   rig amplitude the sender aims for, 2..6 degrees (default 4)
+//   --target-deg <x>   rig amplitude the sender aims for, 2..6 degrees (default 5)
+//   --slow             start with the test moves at half speed
+//   --no-yaw-test      the built-in sender does not try the yaw axis
+//   --filter on|off    vibration filter for the calibration (default: on)
 //   --sender-rate <hz> packet rate of the built-in telemetry sender, 60..1000 (default 333)
 //   --verify-seconds <x>
 //   --screenshot <dir> save a PNG of every page (for reviewing the layout)
 //   --hidden           do not show the desktop window (with --auto / --screenshot)
 //   --gaze-test        desktop: treat the mouse position as the gaze point (tests the dwell click)
 //   --demo             no driver needed: runs against a built-in simulated rig
+//   --demo-fail <n>    --demo: the first n recordings are rejected ("headset did not follow the rig")
+//   --demo-head <mm>   --demo: the simulated user's own head movement while recording (default 1)
 //   --openxr           the backend is the OpenXR layer (OXRMC AutoCal), not the SteamVR driver: the wizard runs as an
 //                      OpenXR application of its own and shows its panel in the headset through OpenXR
 //   --ui-selftest      checks keyboard, mouse and gaze-dwell input against an off-screen page (ctest)
@@ -110,6 +115,8 @@ struct Arguments {
 	bool desktop = false, hidden = false, gazeTest = false, demo = false, uiSelfTest = false, openXr = false;
 	double exitAfter = 0;
 	bool showFilters = false;
+	int demoFail = 0;
+	double demoHeadMm = 1.0;
 	QString report, screenshots;
 };
 
@@ -134,12 +141,17 @@ Arguments parse(const QStringList& args) {
 		else if (arg == QLatin1String("--report")) a.report = value();
 		else if (arg == QLatin1String("--sender-port")) a.options.senderPort = static_cast<uint16_t>(value().toUInt());
 		else if (arg == QLatin1String("--target-deg")) a.options.targetDeg = value().toDouble();
+		else if (arg == QLatin1String("--slow")) a.options.startSlow = true;
+		else if (arg == QLatin1String("--no-yaw-test")) a.options.noYawTest = true;
+		else if (arg == QLatin1String("--filter")) a.options.filterChoice = value() == QLatin1String("off") ? 0 : 1;
 		else if (arg == QLatin1String("--sender-rate")) a.options.senderRateHz = qBound(60.0, value().toDouble(), 1000.0);
 		else if (arg == QLatin1String("--verify-seconds")) a.options.verifySeconds = qBound(3.0, value().toDouble(), 120.0);
 		else if (arg == QLatin1String("--screenshot")) a.screenshots = value();
 		else if (arg == QLatin1String("--hidden")) a.hidden = true;
 		else if (arg == QLatin1String("--gaze-test")) a.gazeTest = true;
 		else if (arg == QLatin1String("--demo")) a.demo = true;
+		else if (arg == QLatin1String("--demo-fail")) a.demoFail = value().toInt();
+		else if (arg == QLatin1String("--demo-head")) a.demoHeadMm = value().toDouble();
 		else if (arg == QLatin1String("--ui-selftest")) a.uiSelfTest = true;
 		else if (arg == QLatin1String("--openxr")) a.openXr = a.options.openXr = true;
 	}
@@ -301,6 +313,11 @@ int main(int argc, char** argv) {
 		demoListener.start(kDemoPort, [demo](const MotionCommand& c) { demo->rig().command(c); });
 		// Show every supported source; whichever is picked is fed by the simulated rig.
 		demo->anyTelemetryType = true;
+		demo->headMotionMm = args.demoHeadMm;
+		if (args.demoFail > 0) {
+			demo->failNextSolve = static_cast<uint32_t>(SolveFailure::Inconsistent);
+			demo->failSolves = args.demoFail - 1;
+		}
 		env.probeSource = [](TrackerType type) { return type != TrackerType::Physical; };
 	} else {
 		link = std::make_unique<ClientLink>();

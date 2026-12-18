@@ -23,6 +23,9 @@ public:
 	double cutoff(int dof) const { return fc_[dof]; }      // Hz; <0 = pass-through, 0 = blocking
 	// OXRMC cutoff law. Returns -1 for pass-through (k < 0.001).
 	static double cutoffFor(double strength, double dofFactor);
+	// Seconds by which the filter delays slow movement of a DOF (the low-frequency group delay of the
+	// Butterworth low-pass); 0 for a DOF that is passed through or blocked.
+	static double delayFor(double strength, double dofFactor);
 
 private:
 	struct Biquad {

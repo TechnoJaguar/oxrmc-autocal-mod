@@ -15,16 +15,19 @@ namespace ovrmc::wizard {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kPeriodA = 4.0;        // s, roll / lateral channel
-constexpr double kPeriodB = 4.0;        // s, pitch / longitudinal channel when moved alone
-constexpr double kPeriodBCombined = 3.0;// s, pitch period in the combined block (decorrelates the axes)
-constexpr double kBlockMoves = 12.0;    // s of movement per block (3 periods of 4 s / 4 periods of 3 s)
+constexpr int kChannels = 3;            // 0 lateral / roll, 1 longitudinal / pitch, 2 heading / yaw
+constexpr int kYawChannel = 2;
+// Periods at normal speed; the slow mode stretches every time of the programme by the same factor.
+constexpr double kPeriod[kChannels] = {4.0, 4.0, 4.0};         // s, a channel moved alone
+constexpr double kPeriodCombined[kChannels] = {4.0, 3.0, 6.0}; // s, in the combined block (decorrelates the axes:
+                                                               // 3, 4 and 2 whole periods in one block)
+constexpr double kBlockMoves = 12.0;    // s of movement per block
 constexpr double kBlockGap = 0.5;       // s at rest between blocks
 constexpr double kRampDown = 1.2;       // s raised-cosine ramp to neutral on stop
 constexpr double kNeutralTail = 0.5;    // s of neutral packets after the ramp
 constexpr double kNoiseDeg = 0.1;       // rig amplitude below this counts as "no response"
 constexpr double kFeedTimeout = 1.5;    // s without feed() before giving up
-constexpr int kMissLimit = 3;           // evaluations (2 s each) without response before a channel is given up
+constexpr int kMissLimit = 3;           // evaluations (half a period each) without response before a channel is given up
 
 double qpcSeconds() {
 	static const double perTick = [] {
@@ -53,8 +56,8 @@ double windowedSine(double t, double period, double moves) {
 struct Window {
 	int n = 0;
 	double mn[3]{}, mx[3]{}, sumR[3]{};
-	double sumU[2]{}, sumUR[2][3]{};
-	double cmdMn[2]{}, cmdMx[2]{};
+	double sumU[kChannels]{}, sumUR[kChannels][3]{};
+	double cmdMn[kChannels]{}, cmdMx[kChannels]{};
 	bool cmdInit = false;
 };
 
@@ -73,17 +76,18 @@ struct MotionSender::Impl {
 	// guarded by mutex
 	SenderSnapshot snap;
 	Window window;
-	double curCmd[2]{};          // command fraction per channel right now (scale * waveform * gate)
+	double curCmd[kChannels]{};  // command fraction per channel right now (scale * waveform * gate)
 	double lastFeed = 0;         // QPC seconds
 	bool haveBase = false;
 	double base[3]{};
 	bool overshoot = false;
-	double targetDeg = 4.0;
+	double targetDeg = 5.0;
 
 	// learned response, kept across start() calls on the same protocol (thread-owned while running)
-	double k[2]{};               // rig degrees per unit command scale
-	int dom[2]{-1, -1};
+	double k[kChannels]{};       // rig degrees per unit command scale
+	int dom[kChannels]{-1, -1, -1};
 	bool learned = false;
+	bool yawDead = false;        // the rig did not answer the yaw channel in an earlier run: do not try again
 	SenderProtocol learnedFor = SenderProtocol::Dirt;
 
 	void setState(SenderState state, const char* phase, const std::string* message = nullptr) {
@@ -115,6 +119,10 @@ void MotionSender::Impl::run() {
 	const double rate = clampd(config.rateHz, 60.0, 1000.0);
 	const double dt = 1.0 / rate;
 	const double target = clampd(config.targetDeg, 2.0, 6.0);
+	// Slow mode: every time of the programme is stretched, so the same angles are reached with half the
+	// speed and a quarter of the acceleration. The amplitude control keeps its own (already gentle) pace.
+	const double pace = 1.0 / clampd(config.speed, 0.25, 1.0);
+	const double blockMoves = kBlockMoves * pace;
 	// Absolute deadlines: the high-resolution timer takes us close, a short spin hits the deadline itself.
 	auto sleepUntil = [timer](double when) {
 		const double wait = when - qpcSeconds() - 0.0004;
@@ -129,23 +137,31 @@ void MotionSender::Impl::run() {
 	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 	VehicleModel vehicle;
 	double lastTick = qpcSeconds();
-	double scaleRate[2]{};      // d(scale)/dt, itself smoothed so that the command is C1
+	double scaleRate[kChannels]{}; // d(scale)/dt, itself smoothed so that the command is C1
 	double fastDownUntil = -1;
 
-	enum Block { kA = 0, kB = 1, kAB = 2 };
-	double scale[2], goal[2];
-	int misses[2]{};
-	bool dead[2]{};
-	bool responding[2]{};
-	bool known[2]{};
-	for (int c = 0; c < 2; ++c) {
+	enum Block { kA = 0, kB = 1, kC = 2, kAll = 3 };
+	double scale[kChannels], goal[kChannels];
+	int misses[kChannels]{};
+	bool dead[kChannels]{};
+	bool responding[kChannels]{};
+	bool known[kChannels]{};
+	for (int c = 0; c < kChannels; ++c) {
 		// A response measured in an earlier run on this rig (e.g. before the verification) lets this run
 		// come up quicker: start from half and approach the remembered amplitude smoothly.
 		known[c] = learned && k[c] > 0;
 		scale[c] = known[c] ? clampd(0.5 * target / k[c], 0.02, kBlindScale) : kStartScale;
 		goal[c] = known[c] ? clampd(target / k[c], 0.02, 1.0) : scale[c];
 	}
-	Block block = kA;
+	// The yaw channel is optional: most rigs have no yaw axis. It is tried once (after roll and pitch) and
+	// dropped quietly when the rig does not answer on yaw.
+	if (!config.yaw || yawDead) {
+		dead[kYawChannel] = true;
+		scale[kYawChannel] = goal[kYawChannel] = 0;
+	}
+	// The verification wants every axis moving from the start: begin with the combined block when the
+	// rig's answer to roll and pitch is already known.
+	Block block = config.combinedFirst && known[0] && known[1] ? kAll : kA;
 	double blockStart = 0;
 	int evalsDone = 0;
 	bool stopping = false, failed = false;
@@ -176,6 +192,9 @@ void MotionSender::Impl::run() {
 			resp[d] = 0.5 * (w.mx[d] - w.mn[d]);
 			if (resp[d] > resp[best]) best = d;
 		}
+		// The yaw channel only counts when the rig answers on yaw itself: a profile that turns the car's slip
+		// into some roll would otherwise be "calibrating yaw" with a second roll move.
+		if (c == kYawChannel) best = 0;
 		if (combined) {
 			if (dom[c] < 0) return;
 			best = dom[c];
@@ -200,6 +219,7 @@ void MotionSender::Impl::run() {
 			if (++misses[c] >= kMissLimit) {
 				dead[c] = true;
 				goal[c] = 0;
+				if (c == kYawChannel) yawDead = true;
 			} else {
 				goal[c] = kBlindScale; // feel for a weak profile: keep rising (slew-limited) up to the blind cap
 			}
@@ -207,6 +227,10 @@ void MotionSender::Impl::run() {
 			snap.responseDeg[c] = resp[best];
 			snap.responding[c] = false;
 		}
+	};
+	// A block is possible when its channel has not been given up; the combined block needs roll and pitch.
+	auto possible = [&](Block b) {
+		return b == kAll ? (!dead[0] && !dead[1] && responding[0] && responding[1]) : !dead[b];
 	};
 
 	for (;;) {
@@ -231,21 +255,21 @@ void MotionSender::Impl::run() {
 		if (!stopping && sinceFeed > kFeedTimeout)
 			fail("Lost contact with the driver while moving the rig, so the test moves were stopped.");
 		if (overshot && !stopping) { // far beyond the target: come down faster, but still smoothly
-			for (int c = 0; c < 2; ++c)
+			for (int c = 0; c < kChannels; ++c)
 				if (goal[c] > scale[c] * 0.5) goal[c] = scale[c] * 0.5;
 			fastDownUntil = t + 1.5;
 		}
 
 		// ---- programme
 		double tb = t - blockStart;
-		const double blockLength = kBlockMoves + kBlockGap;
+		const double blockLength = blockMoves + kBlockGap;
 		if (!stopping) {
-			if (block != kAB) {
-				const int c = block == kA ? 0 : 1;
+			if (block != kAll) {
+				const int c = block;
 				// Every half period: the response is judged against the command range of the same window,
 				// so any window with movement in it works.
-				const double every = 0.5 * (c == 0 ? kPeriodA : kPeriodB);
-				if (tb >= (evalsDone + 1) * every && evalsDone < static_cast<int>(kBlockMoves / every + 0.5)) {
+				const double every = 0.5 * kPeriod[c] * pace;
+				if (tb >= (evalsDone + 1) * every && evalsDone < static_cast<int>(blockMoves / every + 0.5)) {
 					++evalsDone;
 					Window w;
 					{
@@ -256,17 +280,19 @@ void MotionSender::Impl::run() {
 					evaluate(w, c, false);
 				}
 			}
-			if (tb >= blockLength || (block != kAB && dead[block == kA ? 0 : 1])) {
-				if (block == kAB) {
+			if (tb >= blockLength || (block != kAll && dead[block])) {
+				if (block == kAll) {
 					Window w;
 					{
 						std::lock_guard lock(mutex);
 						w = window;
 					}
-					if (dom[0] != dom[1]) {
-						evaluate(w, 0, true);
-						evaluate(w, 1, true);
-					}
+					// Only when every moving channel answers on a DOF of its own can the answers be told apart.
+					bool distinct = dom[0] != dom[1];
+					if (!dead[kYawChannel] && (dom[kYawChannel] == dom[0] || dom[kYawChannel] == dom[1])) distinct = false;
+					if (distinct)
+						for (int c = 0; c < kChannels; ++c)
+							if (!dead[c]) evaluate(w, c, true);
 				}
 				if (dead[0] && dead[1]) {
 					fail(config.protocol == SenderProtocol::Dirt
@@ -277,15 +303,10 @@ void MotionSender::Impl::run() {
 					           "input (UDP port " + std::to_string(ntohs(address.sin_port)) + ") is enabled and that motion is switched on, "
 					           "then try again.");
 				} else {
-					// A -> B -> A+B -> A ..., skipping what cannot be done
-					Block order[3] = {kB, kAB, kA};
+					// roll -> pitch -> yaw -> all together -> roll ..., skipping what cannot be done
+					const Block order[4] = {kB, kC, kAll, kA};
 					Block nextBlock = order[block];
-					for (int i = 0; i < 3; ++i) {
-						const bool possible = nextBlock == kAB ? (!dead[0] && !dead[1] && responding[0] && responding[1])
-						                                       : !dead[nextBlock == kA ? 0 : 1];
-						if (possible) break;
-						nextBlock = order[nextBlock];
-					}
+					for (int i = 0; i < 4 && !possible(nextBlock); ++i) nextBlock = order[nextBlock];
 					block = nextBlock;
 					blockStart = t;
 					tb = 0;
@@ -295,18 +316,18 @@ void MotionSender::Impl::run() {
 				}
 			}
 		}
-		double u[2] = {0, 0};
-		if (block == kA) u[0] = windowedSine(tb, kPeriodA, kBlockMoves);
-		else if (block == kB) u[1] = windowedSine(tb, kPeriodB, kBlockMoves);
-		else {
-			u[0] = windowedSine(tb, kPeriodA, kBlockMoves);
-			u[1] = windowedSine(tb, kPeriodBCombined, kBlockMoves);
+		double u[kChannels] = {0, 0, 0};
+		if (block == kAll) {
+			for (int c = 0; c < kChannels; ++c)
+				if (!dead[c]) u[c] = windowedSine(tb, kPeriodCombined[c] * pace, blockMoves);
+		} else {
+			u[block] = windowedSine(tb, kPeriod[block] * pace, blockMoves);
 		}
 
 		// ---- amplitude: a continuously slew-limited gain. It may rise by at most 15 % of itself per second
 		// (never less than 0.06/s so that it gets going) and fall by 25 %/s (50 %/s after an overshoot); the
 		// rate itself is low-pass filtered, so the gain has no kinks and the command stays C1.
-		for (int c = 0; c < 2; ++c) {
+		for (int c = 0; c < kChannels; ++c) {
 			const double up = std::fmax(0.15 * scale[c], 0.06), down = (t < fastDownUntil ? 0.5 : 0.25) * std::fmax(scale[c], 0.05);
 			const double wanted = clampd((goal[c] - scale[c]) / 0.7, -down, up);
 			scaleRate[c] += (wanted - scaleRate[c]) * (1.0 - std::exp(-tickLength / 0.35));
@@ -320,46 +341,45 @@ void MotionSender::Impl::run() {
 			gate = gateTime >= kRampDown ? 0.0 : 0.5 * (1.0 + std::cos(kPi * gateTime / kRampDown));
 		}
 
-		// One virtual vehicle: the accelerations are commanded, the body lean (kMaxCommandDeg at kMaxCommandG)
-		// and every other field follow from its state.
-		const double a = scale[0] * u[0] * gate, b = scale[1] * u[1] * gate;
-		vehicle.step(tickLength, a * kMaxCommandG, b * kMaxCommandG);
+		// One virtual vehicle: the accelerations and the heading are commanded, the body lean (kMaxCommandDeg at
+		// kMaxCommandG) and every other field follow from its state.
+		double cmd[kChannels];
+		for (int c = 0; c < kChannels; ++c) cmd[c] = scale[c] * u[c] * gate;
+		vehicle.step(tickLength, cmd[0] * kMaxCommandG, cmd[1] * kMaxCommandG, cmd[kYawChannel] * kMaxCommandYawDeg);
 		send(vehicle.state());
 		++packets;
 
 		{
 			std::lock_guard lock(mutex);
-			curCmd[0] = a;
-			curCmd[1] = b;
 			Window& w = window;
-			if (!w.cmdInit) {
-				w.cmdInit = true;
-				w.cmdMn[0] = w.cmdMx[0] = a;
-				w.cmdMn[1] = w.cmdMx[1] = b;
-			} else {
-				if (a < w.cmdMn[0]) w.cmdMn[0] = a;
-				if (a > w.cmdMx[0]) w.cmdMx[0] = a;
-				if (b < w.cmdMn[1]) w.cmdMn[1] = b;
-				if (b > w.cmdMx[1]) w.cmdMx[1] = b;
+			for (int c = 0; c < kChannels; ++c) {
+				curCmd[c] = cmd[c];
+				if (!w.cmdInit) w.cmdMn[c] = w.cmdMx[c] = cmd[c];
+				if (cmd[c] < w.cmdMn[c]) w.cmdMn[c] = cmd[c];
+				if (cmd[c] > w.cmdMx[c]) w.cmdMx[c] = cmd[c];
+				snap.scale[c] = scale[c];
 			}
-			snap.scale[0] = scale[0];
-			snap.scale[1] = scale[1];
+			w.cmdInit = true;
 			bool allSettled = !(dead[0] && dead[1]);
-			for (int c = 0; c < 2; ++c) {
+			for (int c = 0; c < kChannels; ++c) {
 				// rig amplitude at the present command = measured response per unit command * command
 				const double amplitude = k[c] * scale[c];
 				if (responding[c] || known[c]) snap.responseDeg[c] = amplitude;
 				const bool measured = responding[c] && (amplitude >= 0.8 * target || scale[c] >= 0.97);
 				const bool remembered = known[c] && !dead[c] && scale[c] >= 0.9 * goal[c];
-				if (!dead[c] && !measured && !remembered) allSettled = false;
+				// Roll and pitch decide when the ramp-up is over. Yaw is tried after them and, where a rig
+				// has it, grows while the recording already runs.
+				if (c != kYawChannel && !dead[c] && !measured && !remembered) allSettled = false;
 			}
 			snap.settled = allSettled && !stopping;
+			snap.yawTried = dead[kYawChannel] || responding[kYawChannel] || known[kYawChannel];
+			snap.yawAxis = !dead[kYawChannel] && (responding[kYawChannel] || known[kYawChannel]);
 			snap.packets = packets;
 			if (stopping) {
 				snap.state = SenderState::Stopping;
 				snap.phase = "returning to neutral";
 			} else {
-				snap.phase = block == kA ? "roll" : (block == kB ? "pitch" : "roll + pitch");
+				snap.phase = block == kA ? "roll" : (block == kB ? "pitch" : (block == kC ? "yaw" : (dead[kYawChannel] ? "roll + pitch" : "roll + pitch + yaw")));
 			}
 		}
 		if (stopping && gateTime >= kRampDown + kNeutralTail) break;
@@ -371,7 +391,7 @@ void MotionSender::Impl::run() {
 		snap.state = failed ? SenderState::Failed : SenderState::Stopped;
 		snap.phase = "";
 		if (failed) snap.message = failure;
-		curCmd[0] = curCmd[1] = 0;
+		for (double& c : curCmd) c = 0;
 	}
 	busy.store(false);
 }
@@ -412,8 +432,11 @@ bool MotionSender::start(const SenderConfig& config, std::string* error) {
 
 	if (s.learned && s.learnedFor != config.protocol) {
 		s.learned = false;
-		s.k[0] = s.k[1] = 0;
-		s.dom[0] = s.dom[1] = -1;
+		s.yawDead = false;
+		for (int c = 0; c < kChannels; ++c) {
+			s.k[c] = 0;
+			s.dom[c] = -1;
+		}
 	}
 	s.learnedFor = config.protocol;
 	{
@@ -464,11 +487,11 @@ void MotionSender::feed(const double rig[6], double /*now*/) {
 		if (r[d] < w.mn[d]) w.mn[d] = r[d];
 		if (r[d] > w.mx[d]) w.mx[d] = r[d];
 		w.sumR[d] += r[d];
-		for (int c = 0; c < 2; ++c) w.sumUR[c][d] += s.curCmd[c] * r[d];
+		for (int c = 0; c < kChannels; ++c) w.sumUR[c][d] += s.curCmd[c] * r[d];
 		// The rig is far beyond the target: back off at once instead of waiting for the period to end.
 		if (std::fabs(r[d] - s.base[d]) > 2.0 * s.targetDeg + 1.5) s.overshoot = true;
 	}
-	for (int c = 0; c < 2; ++c) w.sumU[c] += s.curCmd[c];
+	for (int c = 0; c < kChannels; ++c) w.sumU[c] += s.curCmd[c];
 	++w.n;
 }
 

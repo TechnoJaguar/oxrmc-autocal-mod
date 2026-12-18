@@ -15,7 +15,10 @@
 //   ovrmc_rig_sim [--type srs|flypt|yaw] [--self-test-motion] [--udp-port N] [--invert-roll]
 //                 [--tracker] [--launch-wizard] [--duration S] [--driver <dll>]
 //   ovrmc_rig_sim --e2e [--wizard <exe>] [--filters off]     all end-to-end scenarios (ctest: ovrmc_wizard_e2e)
-//   ovrmc_rig_sim --scenario external|sender|physical|seatbase|probe   one scenario
+//   ovrmc_rig_sim --scenario external|sender|yaw|physical|seatbase|probe   one scenario
+//       yaw:      the built-in sender on a rig that also has a yaw axis (reported 10 % too small)
+//   --vibration-filter off|<strength>   scenarios: the wizard's default is on at 0.5; "off" switches it off, a
+//                                       strength starts the driver with the filter already on at that strength
 //       seatbase: SimHub-style telemetry referenced to a point away from the physical pivot (coupled translations)
 //       probe:    a controller resting on the rig does the measuring instead of the headset
 //
@@ -360,7 +363,7 @@ struct World {
 
 	std::mutex mutex; // guards everything below
 	SimDof telemetry{}, actual{};
-	double peakTelemetry[2]{}; // roll, pitch (abs)
+	double peakTelemetry[3]{}; // roll, pitch, yaw (abs)
 	uint64_t submitted = 0, compensatedCount = 0;
 	bool measure = false;      // host-side: spread of the compensated headset pose
 	RunningStats host, raw;    // compensated (as vrserver receives it) / uncompensated
@@ -412,6 +415,7 @@ struct World {
 			actual = rig.actual();
 			peakTelemetry[0] = std::fmax(peakTelemetry[0], std::fabs(dof[4]));
 			peakTelemetry[1] = std::fmax(peakTelemetry[1], std::fabs(dof[5]));
+			peakTelemetry[2] = std::fmax(peakTelemetry[2], std::fabs(dof[3]));
 			++submitted;
 			if (modified) ++compensatedCount;
 			if (measure && modified) {
@@ -447,6 +451,7 @@ struct Options {
 	bool seatBase = false;    // interactive: telemetry referenced to a seat-base point (coupled translations)
 	bool launchWizard = false;
 	bool filtersOff = false;
+	double stabilizer = -1;    // vibration filter: < 0 the wizard's default, 0 off, else on at this strength before the wizard runs
 	bool showWizard = false;
 	double duration = 0;      // interactive: 0 = until Ctrl+C
 	std::string driver = OVRMC_DRIVER_DLL;
@@ -549,7 +554,8 @@ void printTail(const std::filesystem::path& path, const char* title, int maxLine
 int runSimulation(const Options& opt) {
 	const bool scenario = !opt.scenario.empty();
 	const bool physical = opt.scenario == "physical";
-	const bool senderScenario = opt.scenario == "sender";
+	const bool yawScenario = opt.scenario == "yaw";
+	const bool senderScenario = opt.scenario == "sender" || yawScenario;
 	const bool seatBase = opt.scenario == "seatbase";
 	const bool probeScenario = opt.scenario == "probe";
 	std::printf("OVRMC rig simulator (fake vrserver + rig + motion software)%s%s\n", scenario ? ", scenario: " : "", opt.scenario.c_str());
@@ -581,6 +587,10 @@ int runSimulation(const Options& opt) {
 		config.gain = {1, 1, 1, 1, -1.0, 0.85}; // telemetry reports roll inverted and pitch 18 % too large
 	} else if (senderScenario) {
 		config.invertRoll = true; // the profile maps lateral g to roll the "wrong" way round
+		if (yawScenario) {
+			config.yawDegPerDeg = 0.8; // the rig has a yaw / traction-loss axis driven by the car's slip angle
+			config.gain[3] = 1.1;      // ... and really turns 10 % further than the motion software reports
+		}
 	}
 	World world(config);
 	world.telemetryType = config.type;
@@ -648,10 +658,12 @@ int runSimulation(const Options& opt) {
 			if (const char* name = actionName(static_cast<Action>(a))) ini << name << " = NONE\n";
 		ini << "\n";
 		if (opt.filtersOff) ini << "[translation_filter]\nstrength = 0\n\n[rotation_filter]\nstrength = 0\n\n";
+		if (opt.stabilizer > 0) ini << "[input_stabilizer]\nenabled = 1\nstrength = " << opt.stabilizer << "\n\n";
 		ini << "[tracker]\ntype = physical\n";
 	}
 	SetEnvironmentVariableW(L"OVRMC_CONFIG_DIR", configDir.c_str());
-	info("config dir: %ls (filters: %s)", configDir.c_str(), opt.filtersOff ? "off" : "driver defaults");
+	info("config dir: %ls (filters: %s; vibration filter: %s)", configDir.c_str(), opt.filtersOff ? "off" : "driver defaults",
+	     opt.stabilizer < 0 ? "wizard default (on, 0.5)" : (opt.stabilizer == 0 ? "off" : "preset"));
 
 	std::filesystem::path dllPath = std::filesystem::path(opt.driver);
 	if (scenario) {
@@ -730,6 +742,7 @@ int runSimulation(const Options& opt) {
 		if (senderScenario) commandLine += L" --motion dirt --sender-port " + std::to_wstring(kE2ePort);
 		else commandLine += L" --motion external";
 		if (probeScenario) commandLine += L" --probe SIM-CTRL";
+		if (opt.stabilizer == 0) commandLine += L" --filter off";
 		info("starting: %ls", commandLine.c_str());
 
 		STARTUPINFOW startup{};
@@ -740,6 +753,8 @@ int runSimulation(const Options& opt) {
 		check(started, "wizard process started (error %lu)", started ? 0ul : GetLastError());
 		DWORD exitCode = 999;
 		double recordedSeconds = 0;
+		double headMin = 1e9, headMax = 0; // the driver's figure for the user's own head movement while recording, mm
+		int headReadings = 0;
 		if (started) {
 			const double startTime = nowSec(), deadline = startTime + 300.0;
 			uint32_t lastState = 0;
@@ -765,7 +780,16 @@ int runSimulation(const Options& opt) {
 					info("t=%5.1f s  autocal state %u -> %u  (\"%s\")", nowSec() - startTime, lastState, st.autocal.state, st.message);
 					lastState = st.autocal.state;
 				}
-				if (st.autocal.state == static_cast<uint32_t>(AutocalState::Capturing)) recordedSeconds = st.autocal.duration;
+				if (st.autocal.state == static_cast<uint32_t>(AutocalState::Capturing)) {
+					recordedSeconds = st.autocal.duration;
+					// (the first estimates after a start are still learning the rig: judge the figure once it has 8 s of data)
+					if (st.autocal.headMotion > 0 && st.autocal.duration > 8.0) {
+						const double mm = (st.autocal.headMotion - 1) / 10.0;
+						headMin = std::fmin(headMin, mm);
+						headMax = std::fmax(headMax, mm);
+						++headReadings;
+					}
+				}
 				const bool verifying = st.autocal.state == static_cast<uint32_t>(AutocalState::Verifying);
 				if (verifying != wasVerifying) {
 					std::lock_guard lock(world.mutex);
@@ -792,6 +816,18 @@ int runSimulation(const Options& opt) {
 			const double errF = haveOffsets ? offsets[0] - truthForward : 999, errD = haveOffsets ? offsets[1] - truthDown : 999,
 			             errR = haveOffsets ? offsets[2] - truthRight : 999;
 			info("recording used for the solve: %.1f s", recordedSeconds);
+			// The simulated person wobbles about 1 mm per axis; a controller on the rig does not move at all.
+			check(headReadings > 20 && headMax < (probeScenario ? 0.5 : 3.0) && (probeScenario || headMin > 0.1),
+			      "while recording the driver measured the %s own movement on the rig: %.1f to %.1f mm RMS (%d readings; simulated: %s)",
+			      probeScenario ? "controller's" : "user's", headMin, headMax, headReadings, probeScenario ? "none" : "about 1 mm per axis");
+			{
+				const std::string log = readFile(configDir / L"driver.log");
+				const size_t at = log.find("Automatic calibration attempt 1 (measured with the ");
+				const std::string logLine = at == std::string::npos ? "" : log.substr(at, log.find('\n', at) - at);
+				check(logLine.find(probeScenario ? "probe device on the rig): solved |" : "headset): solved |") != std::string::npos &&
+				      logLine.find("explained") != std::string::npos && logLine.find("samples in") != std::string::npos,
+				      "driver.log has one line about the attempt: \"%s\"", logLine.c_str());
+			}
 			// World-space error of the physical pivot: independent of where the head happened to be.
 			const std::vector<double> pivotWorld = numbers(report["pivotWorld"]);
 			const double worldError = pivotWorld.size() == 3 ? length(Vec3{pivotWorld[0], pivotWorld[1], pivotWorld[2]} - config.cor.p) * 100.0 : 999.0;
@@ -883,7 +919,7 @@ int runSimulation(const Options& opt) {
 		if (senderScenario) {
 			// ---- the sender must have brought the rig back to neutral
 			pump(1.0);
-			double roll, pitch, actualRoll, actualPitch, peakRoll, peakPitch;
+			double roll, pitch, actualRoll, actualPitch, peakRoll, peakPitch, peakYaw;
 			{
 				std::lock_guard lock(world.mutex);
 				roll = world.telemetry[4];
@@ -892,10 +928,20 @@ int runSimulation(const Options& opt) {
 				actualPitch = world.actual[5];
 				peakRoll = world.peakTelemetry[0];
 				peakPitch = world.peakTelemetry[1];
+				peakYaw = world.peakTelemetry[2];
 			}
-			check(listener.packets() > 1000 && peakRoll > 2.5 && peakPitch > 2.5 && peakRoll < 7.0 && peakPitch < 7.0,
-			      "the wizard's sender moved the rig: %llu DiRT packets received, peak roll %.2f deg, pitch %.2f deg (target 4)",
+			check(listener.packets() > 1000 && peakRoll > 3.0 && peakPitch > 3.0 && peakRoll < 8.0 && peakPitch < 8.0,
+			      "the wizard's sender moved the rig: %llu DiRT packets received, peak roll %.2f deg, pitch %.2f deg (target 5)",
 			      static_cast<unsigned long long>(listener.packets()), peakRoll, peakPitch);
+			if (yawScenario) {
+				const std::vector<double> gains = numbers(report["gains"]);
+				check(peakYaw > 3.0 && peakYaw < 8.0, "rig with a yaw axis: the sender moved it in yaw too, peak %.2f deg (target 5)", peakYaw);
+				check(gains.size() == 6 && std::fabs(gains[3] - config.gain[3]) < 0.1,
+				      "rig with a yaw axis: the yaw gain was solved (%.3f, the rig really turns %.2f times what is reported)",
+				      gains.size() == 6 ? gains[3] : 0.0, config.gain[3]);
+			} else {
+				check(peakYaw < 0.01, "rig without a yaw axis: it never turned (peak yaw %.3f deg)", peakYaw);
+			}
 			check(std::fabs(roll) < 0.05 && std::fabs(pitch) < 0.05 && std::fabs(actualRoll) < 0.05 && std::fabs(actualPitch) < 0.05,
 			      "rig is back at neutral after the sender stopped: commanded roll %.3f / pitch %.3f deg, platform %.3f / %.3f deg", roll, pitch,
 			      actualRoll, actualPitch);
@@ -962,11 +1008,13 @@ int runAll(const Options& opt, const char* self) {
 		return 1;
 	}
 	int failed = 0;
-	for (const char* name : {"external", "sender", "physical", "seatbase", "probe"}) {
+	for (const char* name : {"external", "sender", "yaw", "physical", "seatbase", "probe"}) {
 		std::printf("\n================ scenario: %s ================\n", name);
 		std::fflush(stdout);
 		std::string commandLine = std::string("\"") + self + "\" --scenario " + name + " --wizard \"" + opt.wizard + "\" --driver \"" + opt.driver + "\"";
 		if (opt.filtersOff) commandLine += " --filters off";
+		if (opt.stabilizer == 0) commandLine += " --vibration-filter off";
+		else if (opt.stabilizer > 0) commandLine += " --vibration-filter " + std::to_string(opt.stabilizer);
 		if (opt.showWizard) commandLine += " --show-wizard";
 		STARTUPINFOA startup{};
 		startup.cb = sizeof(startup);
@@ -1012,6 +1060,10 @@ int main(int argc, char** argv) {
 		else if (arg == "--seat-base") opt.seatBase = true;
 		else if (arg == "--launch-wizard") opt.launchWizard = true;
 		else if (arg == "--filters") opt.filtersOff = value() == "off";
+		else if (arg == "--vibration-filter") {
+			const std::string v = value();
+			opt.stabilizer = v == "off" ? 0.0 : std::atof(v.c_str());
+		}
 		else if (arg == "--show-wizard") opt.showWizard = true;
 		else if (arg == "--duration") opt.duration = std::atof(value().c_str());
 		else if (arg == "--driver") opt.driver = value();

@@ -13,6 +13,7 @@
 //   Mount  : constant pose of the headset relative to the moving platform
 #pragma once
 #include <memory>
+#include <string>
 #include "../shared/math.h"
 #include "../shared/settings.h"
 
@@ -64,7 +65,21 @@ struct AutocalResult {
 	// applying the solved model to the same recording.
 	double rmsBefore = 0, rmsAfter = 0;        // metres
 	double rmsRotBefore = 0, rmsRotAfter = 0;  // radians
+
+	// Diagnostics, for the log and for telling the user why a recording was rejected. samples, duration
+	// and telemetryRange are always filled; the others once the fit has run (also when it is then rejected).
+	int samples = 0;
+	double duration = 0;         // seconds
+	Dof telemetryRange{};        // peak-to-peak per DOF (mm / degrees)
+	double explained = 0;        // 0..1: share of the (whitened) headset movement the model explains
+	double corDistance = 0;      // metres between the solved COR and the neutral headset pose
+	uint32_t rejected = 0;       // AutocalReject bits (shared/protocol.h): the plausibility checks that failed
 };
+
+// Limits of the plausibility checks behind AutocalFailure::Inconsistent.
+constexpr double kAutocalMinExplained = 0.5;                     // AutocalResult::explained must reach this
+constexpr double kAutocalGainMin = 0.2, kAutocalGainMax = 5.0;   // plausible |gain|
+constexpr double kAutocalMaxCorDistance = 3.0;                   // metres
 
 class Autocal {
 public:
@@ -88,5 +103,13 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 };
+
+// Why a solve failed, in plain words with the numbers behind it ("" when it did not fail), e.g.
+// "the rig's movement explains only 31 % of the headset's movement (needs 50 %)". At most ~110 characters
+// for a single cause; several causes are joined with "; ".
+std::string autocalFailureReason(const AutocalResult& result);
+// One line for the log about a finished solve, successful or not: outcome, reason, and every number
+// needed to judge the recording from a user's log file.
+std::string autocalSummary(const AutocalResult& result);
 
 } // namespace ovrmc
