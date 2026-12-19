@@ -151,7 +151,9 @@ function Invoke-Install {
 		$links += New-XrShortcut (Join-Path $folder 'OXRMC AutoCal Setup.lnk') $wizard '--openxr --force' (Split-Path -Parent $wizard) $panel 'Setup wizard: finds your rig''s pivot (put the headset on)'
 		$links += New-XrShortcut (Join-Path $folder 'OXRMC AutoCal Desktop App.lnk') $panel '--openxr' $app $panel 'Settings and live status'
 		$screen = Join-Path $app 'ovrmc-screen.exe'
-		if (Test-File $screen) { $links += New-XrShortcut (Join-Path $folder 'Screen Correction.lnk') $screen '' $app $screen 'Motion compensation for monitors' }
+		# (called plain "Screen Correction" up to 1.1.2: an update must not leave that one behind)
+		Remove-Item -LiteralPath (Join-Path $folder 'Screen Correction.lnk') -Force -ErrorAction SilentlyContinue
+		if (Test-File $screen) { $links += New-XrShortcut (Join-Path $folder 'OVRMC Screen Correction.lnk') $screen '' $app $screen 'OVRMC Screen Correction - for motion rigs with static monitors' }
 		$links += New-XrShortcut (Join-Path $folder 'Uninstall OXRMC AutoCal.lnk') (Join-Path $installDir 'uninstall.bat') '' $installDir '' 'Remove OXRMC AutoCal'
 		Say ("  Start Menu: $folder") 'Green'
 	}

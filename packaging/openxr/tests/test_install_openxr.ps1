@@ -92,6 +92,10 @@ try {
 	Check ($link.TargetPath -eq (Join-Path $install 'app\wizard\ovrmc-wizard.exe') -and $link.Arguments -eq '--openxr --force') '2. the setup shortcut starts the wizard in OpenXR mode'
 	$link = $shell.CreateShortcut((Join-Path $folder 'OXRMC AutoCal Desktop App.lnk'))
 	Check ($link.Arguments -eq '--openxr') '2. the desktop app shortcut selects the OpenXR backend'
+	$screenExe = Join-Path $install 'app\ovrmc-screen.exe'
+	if (Test-Path -LiteralPath $screenExe) {
+		Check ((Test-Path (Join-Path $folder 'OVRMC Screen Correction.lnk')) -and -not (Test-Path (Join-Path $folder 'Screen Correction.lnk'))) '2. the screen correction shortcut is called "OVRMC Screen Correction"'
+	}
 	$marker = Get-Content (Join-Path $install 'oxrmc-autocal.json') -Raw | ConvertFrom-Json
 	Check ($marker.version -match 'rc1' -and @($marker.disabledLayers) -contains $other -and $marker.manifest -eq $manifest) '2. the install record names version, manifest and the layer it switched off'
 
