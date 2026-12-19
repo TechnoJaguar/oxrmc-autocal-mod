@@ -118,6 +118,7 @@ struct Arguments {
 	bool showFilters = false;
 	int demoFail = 0;
 	double demoHeadMm = 1.0;
+	bool demoNoRoll = false;
 	QString report, screenshots;
 };
 
@@ -154,6 +155,7 @@ Arguments parse(const QStringList& args) {
 		else if (arg == QLatin1String("--demo")) a.demo = true;
 		else if (arg == QLatin1String("--demo-fail")) a.demoFail = value().toInt();
 		else if (arg == QLatin1String("--demo-head")) a.demoHeadMm = value().toDouble();
+		else if (arg == QLatin1String("--demo-no-roll")) a.demoNoRoll = true;
 		else if (arg == QLatin1String("--ui-selftest")) a.uiSelfTest = true;
 		else if (arg == QLatin1String("--openxr")) a.openXr = a.options.openXr = true;
 	}
@@ -306,6 +308,7 @@ int main(int argc, char** argv) {
 		// A SimHub-like demo rig: telemetry referenced to a point well below the physical pivot.
 		RigConfig demoRig;
 		demoRig.yawDegPerDeg = 0.8; // with a yaw (traction-loss) axis, so that the demo shows the yaw part of the test
+		if (args.demoNoRoll) demoRig.rollDegPerG = 0.0; // a motion profile that turns the sideways moves into nothing
 		auto owned = std::make_unique<DemoLink>(demoRig);
 		demo = owned.get();
 		demo->trackerPresent = true;

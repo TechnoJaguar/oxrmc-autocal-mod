@@ -30,7 +30,7 @@ public:
 		if (service_) return vr::VRInitError_None; // already initialised
 		try {
 			logOpen((configDirectory() / L"driver.log").wstring());
-			LOG_INFO("OpenVR-MotionCompensation redux driver starting");
+			LOG_INFO("OpenVR-MotionCompensation redux driver starting (OVRMC AutoCal %s)", OVRMC_APP_VERSION);
 			service_ = std::make_unique<Service>();
 			const bool enabled = service_->loadSettings();
 			g_service.store(service_.get(), std::memory_order_release);

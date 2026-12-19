@@ -226,6 +226,7 @@ void MotionSender::Impl::run() {
 			std::lock_guard lock(mutex);
 			snap.responseDeg[c] = resp[best];
 			snap.responding[c] = false;
+			snap.gaveUp[c] = dead[c];
 		}
 	};
 	// A block is possible when its channel has not been given up; the combined block needs roll and pitch.

@@ -335,6 +335,7 @@ private:
 	bool slowAuto_ = false;     // ... because the wizard decided so (says so on the next page)
 	// attempts in this run of the wizard
 	int attempts_ = 0;
+	int missingAxisRuns_ = 0;  // results of the wizard's own test moves in which the rig never moved on roll or on pitch
 	std::vector<std::string> failureLog_; // one line per rejected recording
 	int restFailures_ = 0;      // physical tracker: failed "calibrate at rest" presses
 	std::string restFailure_;

@@ -50,6 +50,7 @@ public:
 	FakeSender(RigSim& rig, const double& clock) : rig_(rig), clock_(clock) {}
 	double failAfter = -1; // seconds after start; < 0 = never
 	double settleAfter = 6.0; // amplitude ramp-up finished
+	bool noRoll = false;      // the motion profile does not turn the sideways moves into roll
 	int starts = 0, stops = 0;
 
 	bool start(const SenderConfig& config, std::string*) override {
@@ -82,10 +83,14 @@ public:
 		}
 		MotionCommand c;
 		c.time = t;
-		c.lateralG = 0.4 * std::sin(2 * kPi * 0.25 * t);
+		c.lateralG = noRoll ? 0.0 : 0.4 * std::sin(2 * kPi * 0.25 * t);
 		c.longitudinalG = 0.4 * std::sin(2 * kPi * 0.33 * t);
 		rig_.command(c);
 		snap_.responding[0] = snap_.responding[1] = t > 2.0;
+		if (noRoll) {
+			snap_.responding[0] = false;
+			snap_.gaveUp[0] = t > 8.0;
+		}
 		snap_.yawTried = t > 2.0; // a rig without a yaw axis
 		snap_.responseDeg[0] = snap_.responseDeg[1] = t > 2.0 ? 3.6 : 0.0;
 		snap_.settled = t > settleAfter;
@@ -1357,6 +1362,57 @@ void testYawQuestion() {
 	g_askYaw = false;
 }
 
+// The wizard moves the rig, but the motion profile passes only one of roll / pitch on (seen on a tester's rig: SimHub
+// turned the sideways moves into nothing). Said while it happens and on the result; the second time the advice is to
+// use the motion software's own tests.
+void testMissingAxis() {
+	std::printf("\n-- one axis does not answer --\n");
+	RigConfig simHub;
+	simHub.type = TrackerType::FlyPt;
+	Harness h(WizardOptions{}, simHub);
+	h.env.probeSource = [](TrackerType type) { return type == TrackerType::FlyPt; };
+	h.env.motionRigPosePublisher = [] { return std::string("SimHub"); };
+	WizardOptions o;
+	o.askYaw = false;
+	h.core = std::make_unique<WizardCore>(h.link, h.sender, o, h.env);
+	h.sender.noRoll = true;
+	toMotionPage(h);
+	h.click(kChoice + 1);
+	h.click(kPrimary);
+	bool live = false;
+	const bool first = h.run(150, [&] {
+		if (h.core->page() == Page::Recording && contains(h.view().status.text, "does not answer the roll moves")) live = true;
+		return h.core->page() == Page::Result;
+	});
+	check(first && live, "roll never answers: the recording page says so while it happens");
+	check(h.link.autocalState() == AutocalState::Solved && contains(h.allText(), "Roll was not measured: the rig did not answer the roll moves") &&
+	      contains(h.allText(), "turn sideways acceleration into roll") && !contains(h.allText(), "record a roll test") &&
+	      !contains(h.allText(), "VR MC Monitor"),
+	      "first result: roll is reported missing, with the motion profile as the thing to check");
+	bool change = false;
+	for (const Button& b : h.view().buttons) change = change || (b.id == kBack && b.label == "Change how the rig is moved");
+	check(change, "... and the page offers \"Change how the rig is moved\"");
+	h.click(kSecondary); // record again, nothing changed in the profile
+	h.run(3, [] { return false; });
+	const bool second = h.toPage(Page::Result, 150);
+	check(second && contains(h.allText(), "Roll was not measured again") && contains(h.allText(), "I'll start the test in my motion software") &&
+	      contains(h.allText(), "In SimHub: \"VR MC Monitor\", then \"Start roll test\" and \"Start pitch test\""),
+	      "second result without roll: SimHub's own tests are recommended, with the buttons to press");
+	h.click(kBack);
+	check(h.core->page() == Page::Motion, "\"Change how the rig is moved\" leads to the motion choice");
+
+	// both axes answer: none of this appears
+	Harness ok;
+	toMotionPage(ok);
+	ok.click(kChoice + 1);
+	ok.click(kPrimary);
+	ok.toPage(Page::Result, 150);
+	bool back = false;
+	for (const Button& b : ok.view().buttons) back = back || b.id == kBack;
+	check(ok.link.autocalState() == AutocalState::Solved && !contains(ok.allText(), "Roll was not measured") && !contains(ok.allText(), "Pitch was not measured") && !back,
+	      "roll and pitch both answer: no missing-axis line, no extra button");
+}
+
 void testHeadMovement() {
 	// a steady head: shown, no warning
 	Harness h;
@@ -1678,6 +1734,7 @@ int main() {
 	testFailureReport();
 	testHeadMovement();
 	testYawQuestion();
+	testMissingAxis();
 	testNoMovementHint();
 	testPhysicalPath();
 	testCloseWhileMoving();

@@ -43,6 +43,7 @@ struct SenderSnapshot {
 	double scale[3]{};        // command amplitude, 0..1 of the hard cap
 	double responseDeg[3]{};  // rig amplitude last measured for the channel
 	bool responding[3]{};
+	bool gaveUp[3]{};       // the rig never answered the channel: it is left out of the rest of the run
 	// The amplitude ramp-up of roll and pitch is over: each of them that answers has reached >= 80 % of the
 	// target (or the command cap). Recordings made from now on contain full-size roll and pitch moves only.
 	bool settled = false;

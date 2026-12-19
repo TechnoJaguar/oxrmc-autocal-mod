@@ -64,6 +64,13 @@ std::string wherePoint(double down, double forward, double right) {
 	return out;
 }
 
+// A solved (or rejected) recording: the axis (4 roll, 5 pitch) that was left out because the rig never moved on it while
+// it did on the other one; -1 when both or neither were solved.
+template <class Autocal> int missingAxis(const Autocal& a) {
+	const bool roll = (a.flags & (1u << (kAutocalGainShift + 4))) != 0, pitch = (a.flags & (1u << (kAutocalGainShift + 5))) != 0;
+	return roll == pitch ? -1 : (roll ? 5 : 4);
+}
+
 } // namespace
 
 const char* pageName(Page page) {
@@ -204,6 +211,7 @@ void WizardCore::startSetup() {
 	slow_ = opt_.startSlow;
 	slowAuto_ = false;
 	attempts_ = 0;
+	missingAxisRuns_ = 0;
 	failureLog_.clear();
 	restFailures_ = 0;
 	summary_.attempts = summary_.failedAttempts = 0;
@@ -1000,6 +1008,7 @@ void WizardCore::tickRecording() {
 		summary_.attempts = attempts_;
 		summary_.slow = usingSender() && slow_;
 		slowAuto_ = false;
+		if (usingSender() && missingAxis(a) >= 0) ++missingAxisRuns_;
 		if (state == AutocalState::Failed) {
 			const SolveFailure failure = static_cast<SolveFailure>(a.failure);
 			const std::string detail = failureDetail(a.failure, a.solveInfo);
@@ -1605,6 +1614,10 @@ void WizardCore::buildView() {
 			else if (warming) v.status = {Line::Pending, fmt("Making the moves bigger (%s: %.1f\xC2\xB0 so far)...", s.phase,
 			                                                 s.responseDeg[0] > s.responseDeg[1] ? s.responseDeg[0] : s.responseDeg[1])};
 			else v.status = {Line::Text, fmt("Measuring - moving: %s", s.phase)};
+			// One of the two never answered (the motion profile does not pass that movement on): say so while it happens.
+			if (s.gaveUp[0] != s.gaveUp[1])
+				v.status = {Line::Warn, fmt("The rig does not answer the %s moves - check your motion profile. The test goes on without %s.",
+				                            s.gaveUp[0] ? "roll" : "pitch", s.gaveUp[0] ? "roll" : "pitch")};
 		} else if (!pitch && !roll) {
 			text(std::string("Start the roll test in your motion software now.") + rest);
 			if (inPhase() > 5.0 && a.samples == 0)
@@ -1709,6 +1722,21 @@ void WizardCore::buildView() {
 	}
 	case Page::Result: {
 		v.step = 6;
+		// The wizard moved the rig and one of roll / pitch never moved: the motion profile does not pass that movement
+		// on. First the profile; if that did not help, the motion software's own tests, which do not go through it.
+		const int missing = usingSender() ? missingAxis(a) : -1;
+		const auto missingAdvice = [&]() -> std::string {
+			const char* axis = missing == 4 ? "roll" : "pitch";
+			if (missingAxisRuns_ <= 1)
+				return fmt("%s was not measured: the rig did not answer the %s moves. Your motion profile for this game must turn %s "
+				           "acceleration into %s - switch that on, then record again.",
+				           missing == 4 ? "Roll" : "Pitch", axis, missing == 4 ? "sideways" : "forward / back", axis);
+			return fmt("%s was not measured again. Use your motion software's own tests instead: press \"Change how the rig is moved\" "
+			           "and choose \"I'll start the test in my motion software\". %s",
+			           missing == 4 ? "Roll" : "Pitch",
+			           std::string(sourceName(sourceType_)).find("SimHub") != std::string::npos ? "In SimHub: \"VR MC Monitor\", then \"Start roll test\" and \"Start pitch test\"."
+			                                             : "Then run its roll test and its pitch test.");
+		};
 		if (autocalState() == AutocalState::Solved) {
 			v.title = "Found it";
 			const std::string reference = wherePoint(a.offsetDown, a.offsetForward, a.offsetRight);
@@ -1755,7 +1783,7 @@ void WizardCore::buildView() {
 					line(Line::Bullet, fmt("For information: your motion software's reference point is %.0f cm from the seat base you marked (%s your mark)",
 					                       distance, wherePoint(-local.y * 100.0, -local.z * 100.0, local.x * 100.0).c_str()));
 			}
-			if (!probeUsed_)
+			if (!probeUsed_ && missing != 4) // (without roll the left / right position is not measured: nothing to check)
 				line(Line::Bullet, "Left / right check: the reference point is " + lateralWords(a.offsetRight, a.offsetYaw, "you looked during the test"));
 			if (a.flags & (kAutocalYawExcited | (1u << (kAutocalGainShift + 3))))
 				line(Line::Ok, a.range[3] >= 0.5 ? fmt("Yaw was measured too: the rig turned %.1f\xC2\xB0 in the test", a.range[3])
@@ -1765,13 +1793,15 @@ void WizardCore::buildView() {
 				                 "(Record again > Cancel shows how), or run a yaw test in your motion software.");
 			else if (yaw_)
 				line(Line::Warn, "Yaw was not measured: the rig did not turn. Press Record again and run the yaw test after roll and pitch.");
+			if (missing >= 0) line(Line::Warn, missingAdvice());
 			if (!filterNote_.empty()) line(Line::Bullet, filterNote_);
 			if (a.latencyMs > 5.0) line(Line::Ok, fmt("The rig reacts %.0f ms after it is reported - the compensation waits for it", a.latencyMs));
 			else if (a.latencyMs < -5.0) line(Line::Ok, fmt("The rig position is reported %.0f ms late - the compensation predicts ahead", -a.latencyMs));
 			else line(Line::Ok, "No noticeable delay between the report and the rig");
-			if (!(a.flags & kAutocalCorRight)) line(Line::Warn, "Left / right position of the pivot could not be measured - record a roll test to pin it down");
+			if (!(a.flags & kAutocalCorRight) && missing != 4) line(Line::Warn, "Left / right position of the pivot could not be measured - record a roll test to pin it down");
 			if (!(a.flags & kAutocalCorUp)) line(Line::Warn, "Height of the pivot could not be measured - record a roll or pitch test to pin it down");
-			if (!(a.flags & kAutocalCorForward)) line(Line::Warn, "Front / back position of the pivot could not be measured - record a pitch test to pin it down");
+			if (!(a.flags & kAutocalCorForward) && missing != 5) line(Line::Warn, "Front / back position of the pivot could not be measured - record a pitch test to pin it down");
+			if (missing >= 0) button(kBack, "Change how the rig is moved");
 			button(kSecondary, "Record again");
 			button(kPrimary, "Apply", true);
 		} else {
@@ -1785,8 +1815,9 @@ void WizardCore::buildView() {
 			const std::string detail = failureDetail(a.failure, a.solveInfo);
 			if (!detail.empty()) line(Line::Bad, "Measured: " + detail + ".");
 			const size_t earlier = failureLog_.empty() ? 0 : failureLog_.size() - 1; // the last entry is this attempt
-			for (size_t i = earlier > 2 ? earlier - 2 : 0; i < earlier; ++i) line(Line::Bullet, failureLog_[i]);
+			for (size_t i = earlier > 2 ? earlier - 2 : 0; i < earlier && missing < 0; ++i) line(Line::Bullet, failureLog_[i]); // (no room next to the missing-axis advice)
 			// One piece of advice, the one that fits best (the page has room for no more).
+			if (missing >= 0) line(Line::Warn, missingAdvice());
 			if (slowAuto_)
 				line(Line::Warn, "The next try moves the rig at half speed. It takes longer, but the moves are gentler and it is easier "
 				                 "to keep your head still.");

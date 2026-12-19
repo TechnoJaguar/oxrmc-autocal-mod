@@ -7,6 +7,8 @@ add_library(driver_00vrmotioncompensation SHARED
 	service.cpp
 )
 target_include_directories(driver_00vrmotioncompensation PRIVATE "${OPENVR_INCLUDE}" "${MINHOOK_DIR}/include")
+# The version goes into the first line of driver.log.
+target_compile_definitions(driver_00vrmotioncompensation PRIVATE "OVRMC_APP_VERSION=\"${OVRMC_APP_VERSION}\"")
 target_link_libraries(driver_00vrmotioncompensation PRIVATE
 	ovrmc_core ovrmc_runtime ovrmc_shared
 	"${MINHOOK_DIR}/lib/libMinHook-x64-v141-md$<$<CONFIG:Debug>:d>.lib"

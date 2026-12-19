@@ -17,7 +17,7 @@ wizard and the tools actually print. Start with the first section: it tells you 
 A healthy `driver.log` begins like this:
 
 ```
-[INFO ] OpenVR-MotionCompensation redux driver starting
+[INFO ] OpenVR-MotionCompensation redux driver starting (OVRMC AutoCal x.y.z)
 [INFO ] Hooked IVRServerDriverHost_006::TrackedDevicePoseUpdated at … (slot 0)
 [INFO ] Started (hooks installed, reference: SimHub / FlyPT Mover)
 [INFO ] Device 0: class 1, serial LHR-…
@@ -175,6 +175,7 @@ Other wizard messages on the way:
 | "The driver did not start recording: …" | The driver did not enter the recording state within 2 s. Read the appended driver message. |
 | "The rig has not moved yet. In SimHub open "VR MC Monitor" and press "Start roll test"…" | 20 s without movement. |
 | "The test moves could not be started: …" | The built-in sender could not open its socket. |
+| "The rig does not answer the roll moves - check your motion profile. The test goes on without roll." (or pitch) | The wizard moves the rig as a game would, through the motion profile that is loaded in your motion software. That profile turned the sideways moves (roll) or the forward / back moves (pitch) into no rig movement. See "Roll or pitch was not measured" below. |
 | "Hold your head still: it is moving about N mm against the seat…" | Over the last two seconds the headset moved more than 6 mm beyond what the rig's movement explains, for three seconds or longer. |
 | "Slowing the test moves down" | Eight seconds of the above in one recording with the built-in sender. The rig is stopped and the recording starts again at half speed. |
 | "Attempt N did not work: Calibration failed: …" (physical tracker) | The calibration at rest failed; the page counts the presses and repeats the driver's reason. |
@@ -252,6 +253,23 @@ A result that solves but is poor ("Not quite there yet", 5 mm or more):
 | "vJoy is not installed" / device busy | vJoy missing, or the device is owned by another feeder | Install vJoy; pick a free device. |
 | Picture moves the wrong way | Game-specific axis sign | Negative compensation factor or an invert option on the Axes page. |
 | Nothing is sure to work | No output has been tried with a real game | Run `ovrmc-screen --selftest` to confirm the telemetry and model side, then report what the game does. |
+
+### Roll or pitch was not measured
+
+With "Move the rig for me", the wizard pretends to be a game: it sends sideways acceleration for
+roll and forward / back acceleration for pitch, and your motion software turns them into rig
+movement with the profile it has loaded for that game. If the profile has no effect that tilts the
+rig sideways under sideways acceleration, the rig never rolls, and the result page says
+"Roll was not measured" (the same for pitch). The result is still usable for the axis that did
+move, but the left / right position of the pivot and the roll gain stay unknown.
+
+1. In your motion software, open the profile for DiRT Rally 2.0 (or Sim Racing Studio) and switch
+   on an effect that turns sideways acceleration into roll, and one that turns forward / back
+   acceleration into pitch. Press "Record again".
+2. If the axis is missing a second time, the wizard recommends your motion software's own tests,
+   which do not go through a game profile: press "Change how the rig is moved", choose "I'll start
+   the test in my motion software", and then in SimHub press "VR MC Monitor" on the motion page and,
+   in the "Motion Compensation monitor" window, "Start roll test" and "Start pitch test".
 
 ## Reporting a problem
 
