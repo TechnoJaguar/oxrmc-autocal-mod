@@ -872,6 +872,7 @@ void Service::updateAutocalHeadMotion() {
 	Vec3 sum;
 	double sum2 = 0;
 	int n = 0;
+	Dof low{}, high{}; // telemetry range inside the window
 	size_t j = rec.size() - 1; // telemetry sample for pose sample i; both walk backwards
 	for (size_t i = rec.size(); i-- > 0;) {
 		const AutocalSample& sample = rec[i];
@@ -881,7 +882,11 @@ void Service::updateAutocalHeadMotion() {
 		const double wanted = sample.time - r.latency;
 		while (j > 0 && rec[j].time > wanted) --j;
 		Dof dof = rec[j].rig;
-		for (size_t k = 0; k < kDofCount; ++k) dof[k] *= r.gain[k];
+		for (size_t k = 0; k < kDofCount; ++k) {
+			if (n == 0 || dof[k] < low[k]) low[k] = dof[k];
+			if (n == 0 || dof[k] > high[k]) high[k] = dof[k];
+			dof[k] *= r.gain[k];
+		}
 		const Pose rig = compose(r.cor, VirtualTracker::rigPose(settings_.tracker.type, dof, settings_.tracker.constantPitch));
 		const Vec3 place = transform(inverse(rig), sample.hmd.p);
 		sum += place;
@@ -889,6 +894,10 @@ void Service::updateAutocalHeadMotion() {
 		++n;
 	}
 	if (n < 50) return;
+	// A rotation axis that moved in these two seconds but whose gain the estimate has not determined yet (a yaw
+	// move that has only just begun): its error would be counted as the user's head movement. No figure then.
+	for (size_t k = 3; k < kDofCount; ++k)
+		if (!r.solved[k] && high[k] - low[k] > 0.5) return;
 	const Vec3 mean = sum * (1.0 / n);
 	const double variance = sum2 / n - dot(mean, mean);
 	if (std::isfinite(variance)) autocalHeadMotion_ = std::sqrt(variance > 0 ? variance : 0.0);
