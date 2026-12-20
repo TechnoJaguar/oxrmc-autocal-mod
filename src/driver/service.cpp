@@ -630,6 +630,7 @@ void Service::handleAutocal(AutocalCommand command, bool lockReference) {
 		autocalLastLive_ = 0;
 		autocalHeadMotion_ = -1;
 		autocalLastHeadMotion_ = 0;
+		for (double& since : autocalAxisSince_) since = -1;
 		verify_ = Verify{};
 		autocalState_ = AutocalState::Capturing;
 		note(autocalUsedProbe_ ? "Automatic calibration: recording (probe device on the rig)" : "Automatic calibration: recording");
@@ -896,8 +897,12 @@ void Service::updateAutocalHeadMotion() {
 	if (n < 50) return;
 	// A rotation axis that moved in these two seconds but whose gain the estimate has not determined yet (a yaw
 	// move that has only just begun): its error would be counted as the user's head movement. No figure then.
-	for (size_t k = 3; k < kDofCount; ++k)
-		if (!r.solved[k] && high[k] - low[k] > 0.5) return;
+	// The same goes for an axis whose moves the recording has only just begun to hold: its gain is in the estimate,
+	// but from so little movement that it is still several millimetres out at the headset.
+	for (size_t k = 3; k < kDofCount; ++k) {
+		const double since = autocalAxisSince_[k - 3];
+		if (high[k] - low[k] > 0.5 && (!r.solved[k] || since < 0 || rec.back().time - since < kAxisLearnSeconds)) return;
+	}
 	const Vec3 mean = sum * (1.0 / n);
 	const double variance = sum2 / n - dot(mean, mean);
 	if (std::isfinite(variance)) autocalHeadMotion_ = std::sqrt(variance > 0 ? variance : 0.0);
@@ -935,6 +940,9 @@ void Service::tickAutocal(double now) {
 				// Judged right after the solve, against an estimate that has seen these very two seconds: an
 				// estimate that has not met a newly moving axis yet would count the rig's movement as the head's.
 				autocalLastHeadMotion_ = now;
+				const AutocalProgress progress = autocal_.progress();
+				for (size_t k = 3; k < kDofCount; ++k)
+					if (autocalAxisSince_[k - 3] < 0 && progress.range[k] >= 1.5) autocalAxisSince_[k - 3] = now;
 				updateAutocalHeadMotion();
 			}
 		}

@@ -51,6 +51,7 @@ public:
 	double failAfter = -1; // seconds after start; < 0 = never
 	double settleAfter = 6.0; // amplitude ramp-up finished
 	bool noRoll = false;      // the motion profile does not turn the sideways moves into roll
+	double smallRollUntil = -1; // seconds after start: until then the roll moves are only just beginning
 	int starts = 0, stops = 0;
 
 	bool start(const SenderConfig& config, std::string*) override {
@@ -83,7 +84,7 @@ public:
 		}
 		MotionCommand c;
 		c.time = t;
-		c.lateralG = noRoll ? 0.0 : 0.4 * std::sin(2 * kPi * 0.25 * t);
+		c.lateralG = noRoll ? 0.0 : (t < smallRollUntil ? 0.15 : 0.4) * std::sin(2 * kPi * 0.25 * t);
 		c.longitudinalG = 0.4 * std::sin(2 * kPi * 0.33 * t);
 		rig_.command(c);
 		snap_.responding[0] = snap_.responding[1] = t > 2.0;
@@ -1365,6 +1366,32 @@ void testYawQuestion() {
 // The wizard moves the rig, but the motion profile passes only one of roll / pitch on (seen on a tester's rig: SimHub
 // turned the sideways moves into nothing). Said while it happens and on the result; the second time the advice is to
 // use the motion software's own tests.
+void testFullSizeMoves() {
+	std::printf("\n-- the recording waits for full-size moves --\n");
+	// The ramp-up is over, but the fresh recording first catches only the beginning of the roll moves (3 degrees
+	// peak to peak, where the sender reaches 7). Solving then would give a roll gain that is mostly noise.
+	auto solveTime = [](double fullSize) {
+		WizardOptions o;
+		o.senderFullSize = fullSize;
+		Harness h(o);
+		h.sender.smallRollUntil = 40.0;
+		toMotionPage(h);
+		h.click(kChoice + 1);
+		h.click(kPrimary);
+		const double started = h.t;
+		double solvedAt = -1;
+		h.run(200, [&] {
+			if (solvedAt < 0 && h.link.autocalState() == AutocalState::Solved) solvedAt = h.t - started;
+			return h.core->page() == Page::Result;
+		});
+		return solvedAt;
+	};
+	const double without = solveTime(0.0), with = solveTime(WizardOptions{}.senderFullSize);
+	std::printf("       solved %.1f s after the start (%.1f s without the check); full-size roll from 40 s\n", with, without);
+	check(without > 0 && without < 38.0, "(control) without the check the small first roll moves would have been solved");
+	check(with > 41.0 && with < 50.0, "small first roll moves: the wizard waits for full-size ones, then solves well before the time limit");
+}
+
 void testMissingAxis() {
 	std::printf("\n-- one axis does not answer --\n");
 	RigConfig simHub;
@@ -1734,6 +1761,7 @@ int main() {
 	testFailureReport();
 	testHeadMovement();
 	testYawQuestion();
+	testFullSizeMoves();
 	testMissingAxis();
 	testNoMovementHint();
 	testPhysicalPath();

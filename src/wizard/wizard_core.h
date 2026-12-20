@@ -124,6 +124,7 @@ struct WizardOptions {
 	double senderRecordSeconds = 26.0; // built-in sender: recording length after its amplitude has settled
 	                                   // (any 26 s of its programme hold >= 3 roll and >= 3 pitch cycles)
 	double senderWarmupSeconds = 60.0; // ... and how long to wait for that at most
+	double senderFullSize = 0.7;       // built-in sender: share of its full swing each axis must show in the recording
 	double goodRangeDeg = 3.0;         // external motion: peak-to-peak roll and pitch wanted for an accurate result
 	// Live estimate (driver re-solves about once a second while recording): solve as soon as it has settled.
 	double settleSeconds = 6.0;        // window the estimate must hold still for (>= 5 live updates)

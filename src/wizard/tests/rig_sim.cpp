@@ -755,6 +755,7 @@ int runSimulation(const Options& opt) {
 		double recordedSeconds = 0;
 		double headMin = 1e9, headMax = 0; // the driver's figure for the user's own head movement while recording, mm
 		int headReadings = 0;
+		double headMaxAt = 0, headMaxRange[3]{}; // when the largest figure was read: recorded seconds, telemetry range yaw / roll / pitch
 		if (started) {
 			const double startTime = nowSec(), deadline = startTime + 300.0;
 			uint32_t lastState = 0;
@@ -786,7 +787,11 @@ int runSimulation(const Options& opt) {
 					if (st.autocal.headMotion > 0 && st.autocal.duration > 8.0) {
 						const double mm = (st.autocal.headMotion - 1) / 10.0;
 						headMin = std::fmin(headMin, mm);
-						headMax = std::fmax(headMax, mm);
+						if (mm > headMax) {
+							headMax = mm;
+							headMaxAt = st.autocal.duration;
+							for (int d = 0; d < 3; ++d) headMaxRange[d] = st.autocal.range[3 + d];
+						}
 						++headReadings;
 					}
 				}
@@ -816,6 +821,8 @@ int runSimulation(const Options& opt) {
 			const double errF = haveOffsets ? offsets[0] - truthForward : 999, errD = haveOffsets ? offsets[1] - truthDown : 999,
 			             errR = haveOffsets ? offsets[2] - truthRight : 999;
 			info("recording used for the solve: %.1f s", recordedSeconds);
+			info("largest head-movement figure: %.1f mm, %.1f s into the recording (telemetry range then: yaw %.1f roll %.1f pitch %.1f deg)", headMax, headMaxAt,
+			     headMaxRange[0], headMaxRange[1], headMaxRange[2]);
 			// The simulated person wobbles about 1 mm per axis; a controller on the rig does not move at all.
 			check(headReadings > 20 && headMax < (probeScenario ? 0.5 : 3.0) && (probeScenario || headMin > 0.1),
 			      "while recording the driver measured the %s own movement on the rig: %.1f to %.1f mm RMS (%d readings; simulated: %s)",

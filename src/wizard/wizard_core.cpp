@@ -967,9 +967,16 @@ void WizardCore::tickRecording() {
 			if (fresh) trackLiveEstimate();
 			// Yaw: the sender tries it after roll and pitch. A rig that has the axis gets it recorded too; the
 			// programme is then one block longer, and so are the time limits.
-			const bool yawOk = s.yawTried && (!s.yawAxis || (a.flags & kAutocalYawExcited) != 0);
+			// The recording has to hold full-size moves of every axis the sender moves. The ramp-up can end in the
+			// middle of the programme, and a recording that only caught the first small moves of an axis gives a
+			// gain that is mostly noise (it can even come out with the wrong sign).
+			auto fullSize = [&](int c) {
+				const int dof = s.respondingDof[c] >= 3 && s.respondingDof[c] <= 5 ? s.respondingDof[c] : (c == 2 ? 3 : 4 + c);
+				return a.range[dof] >= opt_.senderFullSize * 2.0 * s.responseDeg[c];
+			};
+			const bool yawOk = s.yawTried && (!s.yawAxis || ((a.flags & kAutocalYawExcited) != 0 && fullSize(2)));
 			const double longer = pace * (s.yawAxis || !s.yawTried ? 1.35 : 1.0);
-			const bool gate = fresh && ready && twoAxes && both && yawOk;
+			const bool gate = fresh && ready && twoAxes && both && fullSize(0) && fullSize(1) && yawOk;
 			// Main criterion: the driver's running estimate has stopped moving. Fallbacks: fixed times.
 			const bool done = liveSeen_ ? (settled_ && a.duration >= opt_.settleMinSeconds * pace) || a.duration >= opt_.settleTimeoutSeconds * longer
 			                            : a.duration >= opt_.senderRecordSeconds * longer;

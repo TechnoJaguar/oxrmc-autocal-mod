@@ -128,6 +128,8 @@ private:
 	int autocalAttempt_ = 0;                      // solves since the driver started (for the log and the wizard)
 	double autocalHeadMotion_ = -1;               // metres RMS over the last 2 s, see updateAutocalHeadMotion(); < 0 = not measured
 	double autocalLastHeadMotion_ = 0;
+	double autocalAxisSince_[3] = {-1, -1, -1};   // yaw, roll, pitch: when the running estimate first saw the axis move 1.5 degrees; < 0 = not yet
+	static constexpr double kAxisLearnSeconds = 8.0; // ... and how long it then takes to know the axis well enough
 	void updateAutocalHeadMotion();
 	bool wizardLaunched_ = false;
 	struct Verify {
