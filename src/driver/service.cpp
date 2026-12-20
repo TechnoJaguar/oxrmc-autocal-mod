@@ -897,8 +897,8 @@ void Service::updateAutocalHeadMotion() {
 	if (n < 50) return;
 	// A rotation axis that moved in these two seconds but whose gain the estimate has not determined yet (a yaw
 	// move that has only just begun): its error would be counted as the user's head movement. No figure then.
-	// The same goes for an axis whose moves the recording has only just begun to hold: its gain is in the estimate,
-	// but from so little movement that it is still several millimetres out at the headset.
+	// The same goes for an axis whose moves the recording has only just begun to hold (under 3 degrees so far): its
+	// gain is in the estimate, but from so little movement that it is still several millimetres out at the headset.
 	for (size_t k = 3; k < kDofCount; ++k) {
 		const double since = autocalAxisSince_[k - 3];
 		if (high[k] - low[k] > 0.5 && (!r.solved[k] || since < 0 || rec.back().time - since < kAxisLearnSeconds)) return;
@@ -942,7 +942,7 @@ void Service::tickAutocal(double now) {
 				autocalLastHeadMotion_ = now;
 				const AutocalProgress progress = autocal_.progress();
 				for (size_t k = 3; k < kDofCount; ++k)
-					if (autocalAxisSince_[k - 3] < 0 && progress.range[k] >= 1.5) autocalAxisSince_[k - 3] = now;
+					if (autocalAxisSince_[k - 3] < 0 && progress.range[k] >= kAxisLearnDeg) autocalAxisSince_[k - 3] = now;
 				updateAutocalHeadMotion();
 			}
 		}
